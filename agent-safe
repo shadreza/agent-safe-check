@@ -1,0 +1,5 @@
+#!/bin/sh
+# Start the checker. -P keeps Python from importing modules from the current folder.
+here=$(dirname "$(readlink -f "$0")")
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null || { echo "STOP: agent-safe needs Python 3.12 or newer." >&2; exit 2; }
+PYTHONPATH="$here" PYTHONDONTWRITEBYTECODE=1 exec python3 -P -m checker "$@"

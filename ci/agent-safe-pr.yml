@@ -1,0 +1,53 @@
+# Copy this file to .github/workflows/agent-safe-pr.yml on the default branch of a project.
+# Replace each OWNER, each FULL_COMMIT_ID and PROJECT_NAME. Then make "agent-safe" a required check.
+#
+# Why pull_request_target: GitHub then uses this file from the default branch. With "pull_request",
+# it uses the file from the pull request, so a pull request could change its own judge.
+#
+# RULE: never run code from the "project" folder here. No build, no install, no test. Read only.
+name: agent-safe
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+permissions:
+  contents: read
+concurrency:
+  group: agent-safe-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  agent-safe:
+    name: agent-safe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # A pull request from a fork stops here. That is intended.
+      - name: Get the pull request as data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Get the checker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OWNER/agent-safe-check
+          ref: FULL_COMMIT_ID
+          path: tool
+          ssh-key: ${{ secrets.AGENT_SAFE_TOOL_READ_KEY }}
+          persist-credentials: false
+      - name: Get the decisions of the team
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OWNER/agent-safe-decisions
+          path: team
+          ssh-key: ${{ secrets.AGENT_SAFE_TEAM_READ_KEY }}
+          persist-credentials: false
+      - name: Install the pinned scanner
+        run: tool/install.sh --scanner-only
+      - name: Check
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          AGENT_SAFE_TEAM_DIR: ${{ github.workspace }}/team
+          AGENT_SAFE_TEAM_KEY: ${{ secrets.AGENT_SAFE_TEAM_KEY }}
+        run: tool/ci/check-pr.sh project "$BASE" PROJECT_NAME

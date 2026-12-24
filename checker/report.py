@@ -1,0 +1,194 @@
+"""The report of one project: the issues, the resolutions, and the answer to one question: can an AI agent use this project?
+
+The report never has a secret value. It has places, and an ID for each finding.
+Names from the project are not trusted: each one is escaped, and the page permits no script and no network.
+"""
+import csv
+import datetime as dt
+import io
+from html import escape
+
+from . import advice, doctor
+
+ANSWERS = {
+    "yes": ("YES, in the agent room", "The checker found no open issue. Use the agent room, because no checker finds each secret."),
+    "person": ("NOT YET: a person must decide", "The checker found no certain secret, but some text looks like one."),
+    "no": ("NO", "An agent that works in this project can read secrets, or start a program on the laptop."),
+    "unknown": ("NOT KNOWN", "A part of the check did not run. Do not use an AI agent before the check is complete."),
+}
+LIMITS = ("No scanner finds each secret. In our last blind test, the checker found {score} fake secrets.",
+          "The checker does not test if a key works, because a test sends the key out. The owner must test or cancel it at the provider.",
+          "The answer is for the project at this time only. Check again after each large change, and for each pull request.")
+SCORE = "43 of 50"
+
+
+def answer(result):
+    blocking = [f for f in result["findings"] if f["blocks"]]
+    if result["verdict"] == "incomplete":
+        return "unknown"
+    if not blocking:
+        return "yes"
+    return "no" if any(f["sure"] for f in blocking) else "person"
+
+
+def build(result, name):
+    """The report as data. --json prints it."""
+    blocking = [f for f in result["findings"] if f["blocks"]]
+    groups = []
+    for key in advice.ORDER:
+        found = [f for f in blocking if advice.group_of(f) == key]
+        if not found:
+            continue
+        g = advice.GROUPS[key]
+        found.sort(key=lambda f: (not f["sure"], f["places"][0]["file"], f["places"][0].get("line") or 0))
+        cancel = sorted({p for f in found if (p := advice.provider(f["rule"]))})
+        groups.append(dict(group=key, title=g.title, danger=g.danger, first=g.first, cancel=[dict(provider=n, where=w) for n, w in cancel],
+                           options=[dict(o._asdict(), best=i == 0) for i, o in enumerate(g.options)],
+                           findings=[dict(f, also_in_history=any(p.get("commit") for p in f["places"]) and key != "history") for f in found]))
+    code = answer(result)
+    return dict(project=name, date=dt.date.today().isoformat(), answer=code, answer_text=ANSWERS[code][0], reason=ANSWERS[code][1],
+                verdict=result["verdict"], problems=result["problems"], not_read=result["not_read"], labels=result.get("labels", []),
+                counts=dict(sure=sum(f["sure"] for f in blocking), possible=sum(not f["sure"] for f in blocking),
+                            decided=sum(not f["blocks"] and f["severity"] == "block" for f in result["findings"]),
+                            notes=sum(f["severity"] == "note" for f in result["findings"])),
+                groups=groups, notes=[f for f in result["findings"] if f["severity"] == "note"],
+                decided=[f for f in result["findings"] if f["severity"] == "block" and not f["blocks"]],
+                limits=[x.format(score=SCORE) for x in LIMITS])
+
+
+COLUMNS = ("ID", "Priority", "Project", "Group", "Type", "How sure", "Place", "Where", "More places", "Mask", "Do this first", "Most secure resolution", "Owner", "Response", "Comment")
+
+
+def sheet(r, old=""):
+    """One row for each finding, for a spreadsheet. People fill in the last three columns, and a new table keeps their words."""
+    words = {row[0]: row[-3:] for row in csv.reader(io.StringIO(old)) if len(row) == len(COLUMNS)}
+    out = io.StringIO()
+    write = csv.writer(out, quoting=csv.QUOTE_ALL)
+    write.writerow(COLUMNS)
+    for g in r["groups"]:
+        for f in g["findings"]:
+            now = [p for p in f["places"] if not p.get("commit")]
+            p = (now or f["places"])[0]
+            where_ = "now and history" if now and len(now) < len(f["places"]) else "now" if now else "history only"
+            cancel = next((c["where"] for c in g["cancel"] if advice.provider(f["rule"]) and c["provider"] == advice.provider(f["rule"])[0]), g["first"])
+            row = [f["id"], "P0" if f["sure"] and now else "P1" if f["sure"] else "P2", r["project"], g["title"], advice.name_of(f["rule"]),
+                   "certain" if f["sure"] else "possible", p["file"] + (f":{p['line']}" if p.get("line") else ""), where_, len(f["places"]) - 1, f.get("mask", ""),
+                   cancel, g["options"][0]["title"], *words.get(f["id"], ("", "", ""))]
+            # A spreadsheet runs a cell that starts like a formula. A file name can do this.
+            write.writerow(["'" + c if isinstance(c, str) and c[:1] in tuple("=+-@\t\r\n＝＋－＠") else c for c in row])
+    return out.getvalue()
+
+
+STYLE = """
+:root{--bg:#fbfaf7;--card:#fff;--ink:#1d2226;--soft:#5c666e;--line:#dfdcd3;--no:#a8261c;--nobg:#fbeae7;--ask:#7d5200;--askbg:#fdf2d8;--yes:#1c6640;--yesbg:#e5f3ea}
+@media(prefers-color-scheme:dark){:root{--bg:#15181a;--card:#1d2124;--ink:#e8e6e0;--soft:#a3abb1;--line:#343a3f;--no:#ff9c8f;--nobg:#3a1d1a;--ask:#f2c566;--askbg:#35290f;--yes:#86d6a8;--yesbg:#173224}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:62rem;margin:0 auto;padding:2.5rem 1.25rem 4rem}h1{font-size:1.15rem;margin:0;font-weight:600}h2{font-size:1.3rem;margin:3rem 0 .75rem}h3{font-size:1.12rem;margin:0 0 .4rem}
+p{margin:.4rem 0;max-width:46rem}.soft{color:var(--soft)}.answer{margin:1.25rem 0 1.5rem;padding:1.5rem;border-radius:10px}
+.answer strong{display:block;font-size:clamp(1.7rem,5vw,2.5rem);line-height:1.15;margin:.2rem 0 .5rem}
+.no{background:var(--nobg)}.no strong,.t-no{color:var(--no)}.person,.unknown{background:var(--askbg)}.person strong,.unknown strong,.t-ask{color:var(--ask)}.yes{background:var(--yesbg)}.yes strong,.t-yes{color:var(--yes)}
+.counts{display:flex;flex-wrap:wrap;gap:.5rem 2.25rem;margin:0;padding:0;list-style:none}.counts b{font-size:1.5rem;font-variant-numeric:tabular-nums;margin-right:.4rem}
+section.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1.4rem;margin:1.1rem 0}
+.first{margin:.9rem 0;padding:.7rem .9rem;background:var(--askbg);border-radius:6px;max-width:none}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.6rem 0}th,td{text-align:left;vertical-align:top;padding:.5rem .8rem .5rem 0;border-top:1px solid var(--line)}th{color:var(--soft);font-weight:500;border-top:0}
+code{font:.88em ui-monospace,monospace;overflow-wrap:anywhere}ol.fix{padding:0;margin:.8rem 0 0;list-style:none}ol.fix li{padding:.8rem 0;border-top:1px solid var(--line)}ol.fix p{margin:.2rem 0}
+.best{font-size:.8rem;font-weight:600;color:var(--yes);background:var(--yesbg);padding:.12rem .5rem;border-radius:4px;margin-left:.5rem;white-space:nowrap}
+details summary{cursor:pointer;color:var(--soft)}h4{margin:1.3rem 0 0;font-size:.95rem}
+@media print{body{background:#fff}section.card{break-inside:avoid}}
+"""
+
+
+def where(place):
+    text = place["file"] + (f":{place['line']}" if place.get("line") else "")
+    return f"<code>{escape(text)}</code>" + (f" <span class=soft>commit {escape(str(place['commit']))}</span>" if place.get("commit") else "")
+
+
+def bundles(findings):
+    """Findings of the same type in the same folder become one row, if there are four or more."""
+    folders = {}
+    for f in findings:
+        file = f["places"][0]["file"]
+        package = advice.VENDOR.search(file)
+        folder = file[:package.end()] if package else file.rsplit("/", 1)[0] + "/" if "/" in file else ""
+        folders.setdefault((f["rule"], f["sure"], folder), []).append(f)
+    for (_, _, folder), same in folders.items():
+        if len(same) >= 4:
+            yield folder, same
+        else:
+            yield from ((None, [f]) for f in same)
+
+
+def places_of(f):
+    more = len(f["places"]) - 4
+    return "<br>".join(where(p) for p in f["places"][:4]) + (f"<br><span class=soft>and {more} more places</span>" if more > 0 else "")
+
+
+def table(findings, short=False):
+    def row(f):
+        sure = "" if short else "<td class=t-no>Certain</td>" if f["sure"] else "<td class=t-ask>Possible</td>"
+        value = f"<br><code>{escape(f['mask'])}</code>" if f.get("mask") else ""
+        return f"<tr><td>{places_of(f)}</td><td>{escape(advice.name_of(f['rule']))}{value}</td>{sure}<td><code>{f['id']}</code></td></tr>"
+
+    def many(folder, same):
+        inside = "".join(f"<br>{places_of(f)} <code>{escape(f.get('mask', ''))}</code> <span class=soft>{f['id']}</span>" for f in same)
+        sure = "" if short else "<td class=t-no>Certain</td>" if same[0]["sure"] else "<td class=t-ask>Possible</td>"
+        return (f"<tr><td><code>{escape(folder or '(top folder)')}</code><details><summary>{len(same)} findings of this type</summary>{inside}</details></td>"
+                f"<td>{escape(advice.name_of(same[0]['rule']))}</td>{sure}<td class=soft>in the list</td></tr>")
+
+    def page(some):
+        head = "<tr><th>Place</th><th>Type and mask</th>" + ("" if short else "<th>How sure</th>") + "<th>ID</th></tr>"
+        lines = [many(folder, same) if len(same) > 1 else row(same[0]) for folder, same in bundles(some)]
+        shown = f"<div class=scroll><table>{head}{''.join(lines[:12])}</table></div>"
+        return shown + (f"<details><summary>{len(lines) - 12} more rows</summary><div class=scroll><table>{head}{''.join(lines[12:])}</table></div></details>" if len(lines) > 12 else "")
+    sure, possible = [f for f in findings if f["sure"]], [f for f in findings if not f["sure"]]
+    if short or not (sure and len(possible) > 3):
+        return page(sure + possible)
+    return page(sure) + f"<details><summary>{len(possible)} possible ones. Examine them after the certain ones</summary>{page(possible)}</details>"
+
+
+def decision(findings):
+    """One command for all possible findings of a group. A person must look at them before."""
+    ids = [f["id"] for f in findings if not f["sure"]]
+    if len(ids) < 2:
+        return ""
+    return ("<details><summary>If a person looked at all possible ones, and all are false</summary><p><code>agent-safe decide PROJECT "
+            + " ".join(ids) + " --status false-positive --owner NAME --reason \"...\"</code></p></details>")
+
+
+def html(r):
+    e = escape
+    c = r["counts"]
+    out = [f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<meta http-equiv=Content-Security-Policy content="default-src 'none'; style-src 'unsafe-inline'"><title>AI safety report: {e(r['project'])}</title><style>{STYLE}</style></head><body><main>
+<h1>AI safety report: {e(r['project'])}</h1><p class=soft>{r['date']}, agent-safe {doctor.VERSION}. This report has no secret values. A long key has a mask, such as as...sf. A password is always hidden.</p>
+<div class="answer {r['answer']}">Can an AI agent use this project?<strong>{e(r['answer_text'])}</strong><p>{e(r['reason'])}</p></div>
+<ul class=counts><li><b>{c['sure']}</b>certain issues</li><li><b>{c['possible']}</b>possible issues</li><li><b>{c['decided']}</b>decided by a person</li><li><b>{c['notes']}</b>notes</li></ul>"""]
+    if r["problems"]:
+        out.append("<h2>Not checked</h2><ul>" + "".join(f"<li>{e(p)}</li>" for p in r["problems"]) + "</ul>")
+    out.append("<h2>How to get to YES</h2>")
+    if r["answer"] == "yes":
+        out.append("<ol><li>Start the agent with <code>agent-safe-room</code>.</li><li>Read the change before you apply it.</li><li>Keep the check on each pull request.</li></ol>")
+    else:
+        steps = [f"<b>{e(g['title'])}</b> ({len(g['findings'])}): {e(g['first'])}" for g in r["groups"]]
+        steps.append("For a value that is not a secret, a person records a decision: <code>agent-safe decide PROJECT ID --status false-positive --owner NAME --reason \"...\"</code>")
+        steps.append("Make this report again. The answer changes only when each issue is repaired or decided.")
+        out.append("<ol>" + "".join(f"<li>{s}</li>" for s in steps) + "</ol>")
+    if r["groups"]:
+        out.append("<h2>Issues and resolutions</h2>")
+    for g in r["groups"]:
+        cancel = "".join(f"<br><b>{e(x['provider'])}:</b> {e(x['where'])}" for x in g["cancel"])
+        fixes = "".join(f"<li><b>{i}. {e(o['title'])}</b>{'<span class=best>Most secure</span>' if o['best'] else ''}<p>{e(o['how'])}</p><p class=soft>Good: {e(o['good'])} Bad: {e(o['bad'])}</p></li>"
+                        for i, o in enumerate(g["options"], 1))
+        history = any(f["also_in_history"] for f in g["findings"])
+        out.append(f"<section class=card><h3>{e(g['title'])}</h3><p>{e(g['danger'])}</p><p class=first><b>Do this first:</b> {e(g['first'])}{cancel}</p>{table(g['findings'])}{decision(g['findings'])}"
+                   + ("<p class=soft>Some of these are also in the Git history. A repair of the file does not remove them there, so you must cancel them.</p>" if history else "")
+                   + f"<h4>Then select one resolution</h4><ol class=fix>{fixes}</ol></section>")
+    if r["decided"]:
+        out.append("<h2>Decided by a person</h2>" + table(r["decided"], True))
+    if r["notes"]:
+        out.append("<h2>Notes</h2><p>These do not stop the work. A weak password is not a secret, but no real system must use it. A settings file with public values can stay.</p>" + table(r["notes"], True))
+    out.append("<h2>Limits of this report</h2><ul>" + "".join(f"<li>{e(x)}</li>" for x in r["limits"])
+               + (f"<li>Not read, except files in Git: {e(', '.join(r['not_read'][:8]))}{' and more' if len(r['not_read']) > 8 else ''}.</li>" if r["not_read"] else "")
+               + (f"<li><details><summary>{len(r['labels'])} texts were put aside, because they are labels or placeholders. Look at the places</summary>"
+                  + "<br>".join(where(p) for p in r["labels"][:300]) + ("<br>and more" if len(r["labels"]) > 300 else "") + "</details></li>" if r["labels"] else "") + "</ul></main></body></html>\n")
+    return "".join(out)

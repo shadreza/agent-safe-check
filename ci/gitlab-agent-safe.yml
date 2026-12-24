@@ -1,0 +1,25 @@
+# GitLab check for merge requests. Do NOT copy this file into the project that you check.
+#
+# Put it in a separate project that only a few people can change, for example GROUP/agent-safe-ci.
+# Then set in the checked project: Settings, CI/CD, General pipelines, CI/CD configuration file:
+#   gitlab-agent-safe.yml@GROUP/agent-safe-ci
+# Replace GROUP and FULL_COMMIT_ID. docs/PULL-REQUEST-CHECK.md gives the other settings.
+#
+# RULE: never run code from the checked project here. No build, no install, no test. Read only.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+agent-safe:
+  image: docker.io/library/python:3.13@sha256:c755b9da2bbf247d2ee0b9ea65436657f28b6e16fe086a8f5a3db99eea1d46de
+  timeout: 15 minutes
+  variables:
+    GIT_DEPTH: "0"
+    GIT_STRATEGY: clone
+    GIT_SUBMODULE_STRATEGY: none
+  script:
+    - git clone -q "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/GROUP/agent-safe-check.git" /tmp/tool
+    - git -C /tmp/tool checkout -q FULL_COMMIT_ID
+    - git clone -q "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/GROUP/agent-safe-decisions.git" /tmp/team
+    - /tmp/tool/install.sh --scanner-only
+    - AGENT_SAFE_TEAM_DIR=/tmp/team /tmp/tool/ci/gitlab.sh "$CI_PROJECT_NAME"

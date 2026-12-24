@@ -1,0 +1,137 @@
+# User guide
+
+## 1. Make a report
+
+```sh
+agent-safe report PROJECT                  # writes a page in ~/agent-safe-reports
+agent-safe report PROJECT --out FILE.html  # writes the page to a different place
+agent-safe report PROJECT --csv            # also writes a table for a spreadsheet
+```
+
+The report must be outside the project, because an agent can read each file in the project.
+It has no secret values, but it shows where secrets are. **Do not put it in a public place.**
+
+A small project takes some seconds. A very large one can take some minutes.
+
+## 2. Read the report
+
+| Part | What it tells you |
+|---|---|
+| The large answer | If an AI agent can use the project |
+| How to get to YES | The steps, in the correct order |
+| Issues and resolutions | Each group of problems, with two or three repairs |
+| Notes | Small things that do not stop the work |
+| Limits | What the tool did not read |
+
+| Word | Meaning |
+|---|---|
+| **Certain** | It is a secret. Repair it |
+| **Possible** | It looks like a secret. Look at the place, then decide |
+| **ID** | The number of the finding. You need it to record a decision |
+| **Mask** | `as...sf` shows the start and the end of a long key. It helps you find the key at the provider |
+
+## 3. Repair a real secret
+
+Do it in this order:
+
+1. **Cancel the key** at the provider, or change the password.
+   A deleted key text is still in the Git history and in each copy. Only a cancelled key is safe.
+2. **Look at the access log** of the service. Did a stranger use the key?
+3. **Move the new value** out of the project. The report shows the best place.
+4. **Record it:** `agent-safe decide PROJECT ID --status revoked --owner NAME --reason "Cancelled on 2026-12-25"`
+5. **Make the report again.**
+
+> "We do not use this key any more" is not the same as "cancelled". Look at the provider.
+
+## 4. Close a false finding
+
+Look at the place first. If it is not a secret, record it:
+
+```sh
+agent-safe decide PROJECT ID --status false-positive --owner NAME --reason "A test value"
+agent-safe decide PROJECT ID ID ID --status false-positive --owner NAME --reason "Code of a public package"
+```
+
+| Status | Use it for |
+|---|---|
+| `false-positive` | It is not a secret |
+| `revoked` | It was a secret, and it is cancelled |
+| `dev-only` | A value for development only. It must have low value |
+| `reviewed` | A dangerous file that a person read |
+
+A decision ends after 90 days. Use `--days` for a different time, up to 365.
+If the value changes, the decision does not count for the new value.
+
+**Only a person records a decision. An AI agent must not do it.**
+
+## 5. Make a clean copy
+
+Think of a photocopy with black bars.
+
+```sh
+agent-safe clean-copy PROJECT                 # makes PROJECT-clean beside the project
+agent-safe clean-copy PROJECT --out FOLDER --ref BRANCH
+```
+
+- The copy has the committed files only. It has no Git history and no secret files.
+- Each found secret is `REDACTED`. The command shows these files, because their code can need a change.
+- If a secret is still there at the end, the tool deletes the copy.
+- A value with a decision of a person stays in the copy. The command shows how many.
+
+**The old keys still work.** The copy does not cancel them.
+
+To bring the work back, make a patch in the copy. Read it, then apply it in the project:
+
+```sh
+cd PROJECT-clean
+git add -A
+git diff --cached > ../work.patch
+cd ../PROJECT
+git apply --reject ../work.patch
+```
+
+If a change is beside a `REDACTED` text, Git cannot apply it. It writes that part to a file with the ending `.rej`. Do this part by hand, then delete the file.
+
+## 6. Stop new secrets before each commit
+
+```sh
+agent-safe install-hook PROJECT
+```
+
+Now Git checks the staged files before each commit. A person can skip this check, so also use the [pull request check](PULL-REQUEST-CHECK.md).
+
+## All commands
+
+| Command | Work |
+|---|---|
+| `agent-safe report PROJECT` | Full check, with a report |
+| `agent-safe clean-copy PROJECT` | A copy for an AI agent |
+| `agent-safe check PROJECT --at join` | Full check, in the terminal |
+| `agent-safe check PROJECT --at room` | The current files only, without the history |
+| `agent-safe check PROJECT --at commit` | The staged files |
+| `agent-safe check PROJECT --at pr --base origin/main` | The files, and the new commits |
+| `agent-safe snapshot PROJECT`, then `check --at agent` | Before and after an agent works: which files that can start a program did it change? |
+| `agent-safe decide PROJECT ID ...` | Record a decision |
+| `agent-safe install-hook PROJECT` | Check each commit |
+| `agent-safe doctor` | Examine the setup |
+
+| Exit status | Meaning |
+|---|---|
+| 0 | No open problem |
+| 1 | An open problem |
+| 2 | The check did not run fully. Treat it as a stop |
+
+## If something does not work
+
+| Problem | Do this |
+|---|---|
+| `agent-safe: command not found` | Add `~/.local/bin` to your PATH, and open a new terminal |
+| "The scanner is not installed" | Run `./install.sh` |
+| "This is a shallow clone" | Run `git fetch --unshallow` in the project |
+| "The folder for the copy exists" | Move the old copy, or use `--out` |
+| A different problem | Run `agent-safe doctor`, and send its text to the owner of the tool |
+
+## Remove it
+
+Delete `~/.local/bin/agent-safe`, `~/.local/share/agent-safe`, `~/agent-safe-reports` and this folder.
+`~/.local/share/agent-safe` also has your decisions.

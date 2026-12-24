@@ -1,0 +1,89 @@
+# How it works
+
+## The idea
+
+Two guards stand at one door.
+
+- **Guard 1 knows shapes.** It is [Betterleaks](https://github.com/betterleaks/betterleaks), a known scanner. It knows that `ghp_...` is a GitHub key.
+- **Guard 2 knows sentences.** It is our own reader. It understands "the login is admin / ...", a table with a password column, or a password in a command.
+
+Then a judge looks at each finding: is it certain, possible, weak, or only a label?
+
+```mermaid
+flowchart LR
+    P[Project] --> F[Files, history, commit messages, names]
+    F --> S[Scanner: shapes]
+    F --> R[Reader: context]
+    F --> K[Rules: secret files, files that start programs, hidden orders]
+    S --> J[Judge]
+    R --> J
+    K --> D
+    J --> D[Decisions of people]
+    D --> A[Answer and report]
+    D --> C[Clean copy]
+```
+
+## What it looks for
+
+| Type | Example |
+|---|---|
+| Secret values | Keys, passwords, private keys, encoded passwords |
+| Secret files | `.env`, `*.pem`, `credentials.json`, Terraform state |
+| Files that can start a program | Settings of AI tools and editors, Git hooks, MCP servers |
+| Ways out of a container | The Docker socket, host folders, privileged mode |
+| Hidden orders to AI tools | Invisible characters, "ignore all previous instructions" |
+
+A `.env` file with public values only does not block. The tool reads each line, and it has a list of what is **safe**. One unknown line blocks the file.
+
+## Five safety rules
+
+1. **Do not trust the project.** Its ignore files, comments, settings and hooks cannot change the answer.
+2. **If a part did not run, the answer is NOT KNOWN.** It is never "clean".
+3. **Never show or save a value.** Values stay in memory only.
+4. **Never send anything out.**
+5. **Only a person can close a finding.** Decisions are outside the project, so a project cannot approve itself.
+
+## The code
+
+| File | Work |
+|---|---|
+| `checker/core.py` | Runs Git and the scanner safely, makes IDs, keeps decisions |
+| `checker/judge.py` | The reader and the judge |
+| `checker/rules.py` | Secret file names, dangerous files, hidden orders |
+| `checker/scanner.toml` | Our settings for the scanner |
+| `checker/cleancopy.py` | The clean copy |
+| `checker/advice.py` | The text of the resolutions |
+| `checker/report.py` | The page and the table |
+| `checker/doctor.py` | The setup check |
+| `ci/` | The checks for GitHub and GitLab |
+| `tools/` | The practice projects and the exams |
+
+It uses the Python standard library only. The scanner is the one outside part. Its version and hash are fixed in `install.sh`.
+
+## IDs and decisions
+
+Each finding has an ID, made from the value and a random key. The key is on your laptop, in `~/.local/share/agent-safe`.
+So nobody can use an ID to guess a password. If the value changes, the ID changes, and a person must decide again.
+
+## Traps in the scanner, and our answer
+
+We tested each one with fake keys.
+
+| Trap | Our answer |
+|---|---|
+| An ignore file in the project hides findings | The scanner never sees the project folder. It gets a copy of the files |
+| The comment `gitleaks:allow` hides a finding | We turn this off |
+| A secret from a merge commit is missed | We read merge commits too |
+| It skips lock files, PDF files, pictures and UTF-16 text | We turn off its skip list, and change UTF-16 to normal text |
+| It does not read commit messages, tags and file names | We scan them as text |
+| A project setting could start a program ([GHSA-93cv-92xc-php5](https://github.com/betterleaks/betterleaks/security/advisories/GHSA-93cv-92xc-php5)) | We use a repaired version, and a test makes sure |
+
+## Why did we make it this way?
+
+| Choice | Reason | Not chosen |
+|---|---|---|
+| Our own reader | Most misses had no shape. More scanner rules were too slow | An AI model in the cloud: it would send the secrets to a different company |
+| "Possible" also blocks | A miss is worse than a question | A warning that people ignore |
+| A clean copy | To clean an old history takes days | Rewrite the history of each project first |
+| Mask only for long keys | Four letters of a short password help to guess it | Show the start and end of each value |
+| Python standard library only | Fewer outside parts, less risk | A large framework |
