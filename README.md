@@ -25,18 +25,57 @@ The last lines must all say `ok`. To examine the setup again, run `agent-safe do
 | Linux ARM, macOS | The installer supports them. **Not tested yet** |
 | Windows | Use WSL2 with Ubuntu 24.04. **Not tested yet** |
 
-## Use it in four steps
+## How you use it
 
-```sh
-agent-safe report PROJECT        # 1. Check the project, and make a report
+```mermaid
+flowchart TD
+    P([Your project]) --> R["<b>1. Check it</b><br/>agent-safe report PROJECT"]
+    R --> Q{"<b>2. Read the answer</b><br/>Can an AI agent use it?"}
+    Q -->|YES| A(["<b>Start the agent</b><br/>in a sandbox"])
+    Q -->|NOT YET| L["<b>A person looks</b><br/>Is it a real secret?"]
+    Q -->|NO| F["<b>3. Repair it</b><br/>Cancel each key.<br/>Follow the report"]
+    Q -->|NOT KNOWN| D["<b>Find the cause</b><br/>agent-safe doctor"]
+    L -->|It is a secret| F
+    L -->|It is not a secret| N["<b>Record it</b><br/>agent-safe decide"]
+    F --> G["<b>4. Check it again</b>"]
+    N --> G
+    D --> G
+    G --> R
+
+    classDef good fill:#d9f2e1,stroke:#1a7f45,color:#0b3d20
+    classDef stop fill:#fbdcdc,stroke:#b42318,color:#5c120c
+    classDef wait fill:#fdf0cf,stroke:#a86a00,color:#4d3100
+    class A good
+    class F stop
+    class L,N,D wait
 ```
 
-2. **Open the report.** It shows each problem and how to repair it. The most secure repair is first.
-3. **Cancel each real key** at its provider. To delete the text is not enough.
-4. **Make a copy for the agent**, if you cannot repair everything today:
+| Step | Do this |
+|---|---|
+| 1. **Check** | Run `agent-safe report PROJECT`. It shows where the report page is |
+| 2. **Read** | Open the page. The large answer is at the top. The most secure repair is first |
+| 3. **Repair** | Follow the report. **Cancel each real key** at its provider. To delete the text is not enough |
+| 4. **Check again** | Run the same command, until the answer is YES |
+
+### You cannot repair everything today?
+
+Make a copy for the agent. Think of a photocopy with black bars on the secrets.
 
 ```sh
-agent-safe clean-copy PROJECT    # no Git history, no secret files, found secrets are blanked
+agent-safe clean-copy PROJECT    # makes PROJECT-clean beside the project
+```
+
+The copy has no Git history and no secret files. Each secret that the tool found is blanked. Give the agent the copy, not the project.
+**The old keys still work, so cancel them also.**
+
+### Try it first with a practice project
+
+It has fake secrets only. Run this in the `agent-safe-check` folder:
+
+```sh
+python3 tools/practice-project.py make ~/practice-shop
+agent-safe report ~/practice-shop        # the answer is NO
+agent-safe clean-copy ~/practice-shop    # makes ~/practice-shop-clean
 ```
 
 ## The four answers
