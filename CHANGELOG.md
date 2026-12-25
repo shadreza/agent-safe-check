@@ -1,5 +1,9 @@
 # Changes
 
+## 0.9.1, 2026-12-25
+
+- Repaired: a random key that ends like a number, such as `0x7`, was missed in an address or a header. In a test with fake keys, this was about 1 in 13,000.
+
 ## 0.9.0, 2026-12-25
 
 The first version in its own repository. It is a pilot version.

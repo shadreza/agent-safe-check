@@ -62,6 +62,14 @@ class Reader(unittest.TestCase):
                 found = [v for v in judge.read(text.format(value), file) if value in v.value or v.value in value]
                 self.assertIn(line, [v.line + 1 for v in found], (reader, file))
 
+    def test_random_key_with_the_end_of_a_number(self):
+        """0x1f is a normal number, but a random key can also end with 0x1f."""
+        for end in ("0x7", "0xad", "0x87"):
+            value = key(32 - len(end)) + end
+            for text, file in (("load(`/v1?user=1&api_key={}`)\n", "src/d.js"), ("X-Origin-Token: {}\n", "a.http")):
+                self.assertTrue(any(value in v.value for v in judge.read(text.format(value), file)), (file, end))
+        self.assertFalse(judge.invented("flag-0x1f") or judge.random_text("device-address-0x1f3a"))
+
     def test_break_each_reader(self):
         """Remove a reader, and its secret must be missed. This proves that the test above tests it."""
         still = []
