@@ -2,6 +2,8 @@
 
 **Can an AI agent use this project?** This tool gives the answer.
 
+> **This is a beta version.** It is tested on Linux only, and it does not find each secret. Read [Limits](docs/LIMITS.md).
+
 An AI agent reads each file in a project. If a file has a password or a key, the agent can read it and send it to a different company.
 So check the project first. Think of a guard at the door: nobody goes in before the guard looks at the bag.
 
@@ -12,7 +14,7 @@ So check the project first. Think of a guard at the door: nobody goes in before 
 You need Git and Python 3.12 or newer.
 
 ```sh
-git clone git@github.com:shadreza/agent-safe-check.git
+git clone https://github.com/shadreza/agent-safe-check.git
 cd agent-safe-check
 ./install.sh
 ```
@@ -104,7 +106,6 @@ agent-safe clean-copy ~/practice-shop    # makes ~/practice-shop-clean
 - It only **reads** your project.
 - It sends **nothing** out. On Linux, the system closes the network for the tool before the check, and the screen shows it.
 - It never shows a full secret. A long key looks like `as...sf`. A password is `[hidden]`.
-
 - It examines **itself**: the scanner and the files of the tool must have the correct SHA-256. Read [Security](SECURITY.md).
 
 ## What it does not promise
@@ -123,3 +124,12 @@ agent-safe clean-copy ~/practice-shop    # makes ~/practice-shop-clean
 | [Security](SECURITY.md) | You found a hole in this tool |
 | [Contributing](CONTRIBUTING.md) | You change this tool |
 | [Changes](CHANGELOG.md) | You want to know what is new |
+
+## License
+
+Copyright 2026 Shad Reza. [Apache License 2.0](LICENSE).
+
+You can use, change and share this tool, also in a company. Keep the license and the copyright line, and say which files you changed.
+There is **no warranty**: a "YES" lowers the risk, but it is not a guarantee.
+
+The installer downloads the scanner [Betterleaks](https://github.com/betterleaks/betterleaks) from its own page. It has the MIT license, and it is not in this repository.

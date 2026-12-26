@@ -4,7 +4,7 @@
 
 A hole is, for example: the tool says "YES" for a key that it normally finds, it shows a secret, or a project can start a program during a check.
 
-1. **Do not write a public issue.** Tell the owner, Shad Reza, in a private message.
+1. **Do not write a public issue.** On the page of this repository, open **Security**, then **Report a vulnerability**. Only the owner, Shad Reza, can read it.
 2. Say how to repeat it, with a **fake** key. Never send a real one.
 3. Until it is repaired, do not trust a "YES" for a similar project.
 
