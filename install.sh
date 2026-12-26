@@ -6,7 +6,7 @@
 #
 # The scanner must match the SHA-256 below, or nothing is installed.
 # To upgrade it: read its security advisories, choose a release that is at least 14 days old,
-# change VERSION and all hashes, run the tests, and write the change in CHANGELOG.md.
+# change VERSION and all hashes here and in checker/scanner.sha256, run the tests, and write the change in CHANGELOG.md.
 set -eu
 VERSION=1.10.1
 case "$(uname -s)-$(uname -m)" in

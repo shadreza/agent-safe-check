@@ -3,6 +3,7 @@ import json
 import os
 import secrets
 import string
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -43,7 +44,41 @@ SECRETS = [
     ("random_value", "src/c.js", 'const conf = ["{}"];\n', key, 1),
     ("access_code", "deploy.sh", "ssh web \"echo '{}' | sudo -S systemctl restart app\"\n", human, 1),
 ]
+FORMS = [  # forms from the misses of the third exam: (file, text, maker)
+    ("a.ipynb", '    "engine = create_engine(\\"postgresql://analyst:{}@db1.shop.test/x\\")"\n', lambda: human()[:-1] + "?77"),
+    ("Jenkinsfile", "sh 'docker login -u bot -p {} harbor.shop.test'\n", lambda: str(__import__("uuid").uuid4())),
+    ("mail.txt", "le portail a changé, il faut maintenant taper {} pour entrer.\n", lambda: "Tulipe+Lanterne" + str(secrets.randbelow(90) + 10)),
+    ("ops-chat.json", '{{"text": "vpn is broken"}},\n{{"text": "yes. try {}"}}\n', lambda: "-".join(secrets.SystemRandom().sample([w for w in WORDS if len(w) > 4], 4))),
+    ("nginx.conf", "# basic auth stays for now (kpi / {})\n", lambda: "Tulip" + "?" + str(secrets.randbelow(9000) + 1000) + "x"),
+    ("main.tf", "echo 'svc-backup:{}' | chpasswd\n", lambda: ".".join(secrets.SystemRandom().sample(WORDS, 4))),
+    ("staff.json", '["desk@shop.test", "{}"]\n', lambda: "tulip-mango-" + str(secrets.randbelow(9000) + 1000) + "!"),
+    ("mail.go", 'auth := smtp.PlainAuth("", "a@gmail.com", "{}", host)\n', lambda: " ".join("".join(secrets.choice(string.ascii_lowercase) for _ in range(4)) for _ in range(4))),
+    ("chat.txt", "[12.03.25] Jana: nimm meinen, jana.b und dann {}\n", lambda: "tulip" + str(secrets.randbelow(9000) + 1000) + "Mango!"),
+    ("join.ps1", '$pw = ConvertTo-SecureString "{}" -AsPlainText -Force\n', lambda: "TulipMango-Lantern-" + str(secrets.randbelow(90) + 10)),
+    ("switch.cfg", " snmp-server community {} RW\n", lambda: "tulip-mng" + str(secrets.randbelow(90) + 10)),
+    ("switch.cfg", "username admin privilege 15 secret 0 {}\n", human),
+    ("vm.args", "-setcookie {}\n", lambda: "".join(secrets.choice(string.ascii_uppercase) for _ in range(20))),
+    ("links.py", '_SEED = bytes.fromhex("{}")\n', lambda: secrets.token_hex(24)),
+    ("sync.py", 'client = SisClient("sis.shop.test", "svc-a", "{}", 30)\n', lambda: "kd" + str(secrets.randbelow(90) + 10) + "xqp7mzt.RWe4T"),
+    ("wiki.md", "Add the calendar: https://calendar.shop.test/ical/team/{}/basic.ics\n", lambda: secrets.token_hex(16)),
+    ("sso.md", "The portal shows it only one time:\n  {}\n", lambda: key(12) + "~" + key(24)),
+    ("room.md", "The network uses the same words as the printers, {}, so that it is easy.\n", lambda: "-".join(secrets.SystemRandom().sample([w for w in WORDS if len(w) > 4], 4))),
+    ("notes.md", "The guest network is AULA and it lets you in with {}, for now.\n", lambda: "TulipMango" + str(secrets.randbelow(900) + 100)),
+    ("a.ipynb", '"SFTP_PASS {}\\n",\n', lambda: key(14)),
+    ("site.xml", '<User>a</User>\n<Pass encoding="base64">{}</Pass>\n', lambda: __import__("base64").b64encode(human().encode()).decode()),
+    ("geraete.csv", "ort;raum;kennung\nBonn;1;{}\n", lambda: "tulip" + str(secrets.randbelow(9000) + 1000) + "Mango"),
+]
 NORMAL = {
+    "docs/b.md": "Login: 1Password, `op://Team-Ops/viewer/password`.\n",
+    "docs/e.md": "A **24-Stunden** format, Treasurer&#8217;s, Windows10Pro, TestRebuild404Handlers, 150163017+Aum-Patel@users.noreply.github.com, iPhone15Pro and TLS1.3+HTTP2.\n",
+    "a.kt": 'mac.init(SecretKeySpec(SHARED_KEY.toByteArray(), "HmacSHA256"))\n',
+    "ci.yml": 'script: echo "$P" | docker login -u "$U" --password-stdin "$REGISTRY"\n  - docker login -u "$U" -p "$P" "$R"\n  - echo "bot:$PASS" | chpasswd\n',
+    "s.cfg": "snmp-server community public RO\nusername admin secret $ADMIN_SECRET\n",
+    "p.yml": "ref: arn:aws:secretsmanager:eu-south-2:000000000000:secret:shop/reporting-RntSay\n",
+    "f.md": "We use the words red-green-blue as names. See https://github.com/a/b/pull/12/files and the password rules.\nsome-long-file-name-of-a-normal-page\n",
+    "g.py": 'c = Client("db.shop.test", "readonly", "utf8mb4")\nd = ApiClient("https://a.test", "v2", "application/json")\n',
+    "b.xml": "<password>${db.password}</password><pass>changeme</pass><passwordPolicy>Strong1234</passwordPolicy>\n",
+    "c.md": "Connect with `postgresql://user:password@localhost/db` or `mysql://root:${PW}@db/x`. We try red-green-refactor-again for each account.\n",
     "lang/de.json": '{"Password": "Passwort", "Confirm password": "Passwort wiederholen", "Your password": "Ihr Passwort"}\n',
     "docs/a.md": "Set the password in the settings. See JIRA-1234, release v1.24.3, commit 3f786850e387550fdab836ed7e6dc881de23001b and sha256 for the token.\n",
     "src/a.py": 'password = os.environ["DB_PASSWORD"]\ntoken = get_token(user)\nif password == "":\n    raise ValueError("password is required")\n',
@@ -61,6 +96,39 @@ class Reader(unittest.TestCase):
                 value = maker()
                 found = [v for v in judge.read(text.format(value), file) if value in v.value or v.value in value]
                 self.assertIn(line, [v.line + 1 for v in found], (reader, file))
+
+    def test_forms_of_the_third_exam(self):
+        for file, text, maker in FORMS:
+            for _ in range(20):
+                value = maker()
+                found = judge.read(text.format(value), file)
+                self.assertTrue(any(value.rstrip("!") in v.value for v in found), (file, text))
+
+    def test_forms_are_not_slow(self):
+        from checker import forms
+        for part in ("a://b:", "<pass ", "X_PASS ", "a" * 40 + ":", "docker login ", '"a@b.c", "', "try aaaa-", "Aa1+", "\"aaaa ", "@"):
+            for end in ("", "\n"):
+                start = time.monotonic()
+                list(forms.find((part + end) * (300_000 // len(part)), "chat.md"))
+                self.assertLess(time.monotonic() - start, 6, part)
+
+    def test_text_or_not_text(self):
+        """The fast answer "not text" must be the same as the slow one."""
+        def slow(data):
+            text = data.decode("utf-8", "replace")
+            return text.count("\ufffd") * 20 < len(text)
+        word = "a password in a file, ü and 本. ".encode()
+        for part in (0, 3, 4, 5, 6, 8, 50, 100):
+            data = b"".join(b"\xff\xfe\xfd\xff" if secrets.randbelow(100) < part else word[:4] for _ in range(60_000))
+            data = b"x\xff\x80\xa0" + data  # not a different encoding
+            try:
+                data.decode("cp932")
+                continue  # this one is old Japanese text
+            except UnicodeDecodeError:
+                pass
+            self.assertEqual(judge.text_of(data) is not None, slow(data), part)
+        tail = secrets.token_bytes(2000) + (word * 9000)
+        self.assertIn("a password in", judge.text_of(tail) or "")
 
     def test_random_key_with_the_end_of_a_number(self):
         """0x1f is a normal number, but a random key can also end with 0x1f."""

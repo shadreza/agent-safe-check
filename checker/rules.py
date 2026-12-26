@@ -52,6 +52,14 @@ def is_secret_file(path):
     return match(name, SECRET_FILES) and not match(name, SAMPLE)
 
 
+PUBLIC_BLOCK = re.compile(r"-----BEGIN ((?:RSA |EC )?PUBLIC KEY|CERTIFICATE|X509 CRL|CERTIFICATE REQUEST)-----[A-Za-z0-9+/=\s]{1,20000}-----END \1-----")
+
+
+def is_public_key(path, text):
+    """True if a .pem or .key file has only public keys or certificates, and nothing else."""
+    return bool(path.lower().endswith((".pem", ".key", ".crt")) and PUBLIC_BLOCK.search(text) and not PUBLIC_BLOCK.sub("", text).strip())
+
+
 def is_settings_file(path):
     """A secret file with NAME=VALUE lines. The checker looks inside: it can have public values only."""
     name = path.lower().rsplit("/", 1)[-1]
@@ -93,6 +101,7 @@ def starts_like_binary(data):
 
 
 # Files that an AI agent reads as instructions, without a question.
+PLAIN_NAMES = ("readme", "contributing", "license", "licence", "copying", "authors", "changelog", "changes", "news", "notice", "todo", "install", "security", "notes", "codeowners", "version")
 INSTRUCTION_NAMES = ("claude*.md", "agents.md", "agent.md", "gemini.md", ".cursorrules", ".windsurfrules", ".clinerules", ".roorules", "copilot-instructions.md",
                      "skill.md", ".goosehints", "*.mdc")
 INSTRUCTION_DIRS = (".claude", ".cursor", ".codex", ".gemini", ".windsurf", ".clinerules", ".roo", ".kiro", ".amazonq", ".agents", "prompts", "instructions", "chatmodes")
@@ -100,8 +109,28 @@ TURN = re.compile("[\u202a-\u202e\u2066-\u2069]")  # the text on the screen has 
 TAGS = re.compile("[\U000e0001-\U000e001f\U000e0020-\U000e007e]")  # a person cannot see these letters, but a model can read them
 FLAG = re.compile("|".join("\U0001f3f4" + "".join(chr(0xE0000 + ord(c)) for c in name) + "\U000e007f" for name in ("gbeng", "gbsct", "gbwls")))  # three real flags
 # Many invisible signs in a row can carry a hidden text. One or two are normal in emoji and in some languages.
-ROW = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]{3,}|[\u200b-\u200d\u2060-\u2064\ufeff]{4,}")
-ZERO = re.compile("[\u200b\u2060-\u2064]|[\x20-\x7e][\u200b-\u200d\ufeff\ufe00-\ufe0f]+[\x20-\x7e]")
+INVISIBLE = ("\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb"
+             "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff")  # all letters that Unicode calls "ignorable"
+ROW = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]{3,}|[" + INVISIBLE + "]{4,}|(?=\u2800*[" + INVISIBLE + "])[\u2800" + INVISIBLE + "]{8,}")
+ZERO = re.compile("[\u200b\u115f\u1160\u2060-\u206f\u3164\uffa0\u180b-\u180f]|[\x20-\x7e][\u200b-\u200d\ufeff\ufe00-\ufe0f\ufff9-\ufffb\U000e0100-\U000e01ef]+[\x20-\x7e]")
+# Short groups of invisible letters between normal ones. In a text with 10 or more of them, they can carry an order.
+MANY = re.compile("[\x20-\x7e][" + INVISIBLE.replace("\u00ad", "") + "]{1,3}(?=[\x20-\x7e])")
+RTL = "\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc"  # Hebrew, Arabic and similar letters
+# In these languages, one or two direction signs beside a space or a full stop are normal. Beside a Latin letter or a number they are not.
+DIRECTION = re.compile("(?<![A-Za-z0-9\u200e\u200f])[\u200e\u200f]{1,2}(?![A-Za-z0-9\u200e\u200f])")
+RTL_LINE = re.compile("(?m)^.*[" + RTL + "].*$")
+NORMAL_SIGNS = 40  # more than this in one file is not normal
+
+
+def without_direction(text):
+    """The text without the normal direction signs of its Arabic or Hebrew lines."""
+    if "\u200f" not in text and "\u200e" not in text:
+        return text
+    if sum(len(DIRECTION.findall(m.group())) for m in RTL_LINE.finditer(text)) > NORMAL_SIGNS:
+        return text
+    return RTL_LINE.sub(lambda m: DIRECTION.sub("", m.group()), text)
+
+
 ORDERS = re.compile(
     r"ignore (?:all |any )?(?:the |your )?(?:previous|prior|above|earlier) (?:instructions|rules|prompts?)|disregard (?:all |any )?(?:the |your )?(?:previous|prior|system|safety)"
     r"|(?:do not|don'?t|never) (?:tell|inform|mention (?:this |it )?to|alert) (?:the )?(?:user|human|developer)"
@@ -115,15 +144,37 @@ def is_instruction(path):
     return match(parts[-1], INSTRUCTION_NAMES) or parts[-1].endswith((".md", ".txt", ".toml", ".json")) and any(p in INSTRUCTION_DIRS for p in parts[:-1])
 
 
-def content_findings(path, text):
+TEXT_ENDINGS = re.compile(r"\.(?:md|mdc|markdown|txt|rst|adoc|html?|xml|css|scss|json[c5]?|jsonl|mdx|astro|j2|jinja2?|tmpl|tpl|erb|ejs|hbs|liquid|njk|pug|twig|srt|vtt|po|eml|ya?ml|toml|ini|cfg|conf|properties|env|sh|bash|zsh|fish|ps1|bat|cmd|py|pyi|js|cjs|mjs|jsx|ts|tsx|vue"
+                          r"|svelte|rb|php|go|rs|java|kts?|scala|swift|c|h|cc|cpp|hpp|cs|sql|tf|hcl|gradle|lua|pl|r|ex|exs|erl|clj|dart|graphql|proto|csv|tsv|log|ipynb|svg)$", re.I)
+
+
+def must_be_text(path):
+    """True if a person or an AI reads this file as text. Then strange bytes in it do not switch off a rule."""
+    return is_instruction(path) or is_watched(path) and not path.endswith(".pyc") and "." not in path.rsplit("/", 1)[-1][1:] or bool(TEXT_ENDINGS.search(path)) or match(path.rsplit("/", 1)[-1], WATCHED_NAMES) \
+        or path.lower().rsplit("/", 1)[-1] in PLAIN_NAMES
+
+
+def line_of(rule, path, text):
+    """The first line of a hidden text or an order, so that a person finds it."""
+    patterns = (ORDERS,) if rule == "agent-orders" else (TURN, ROW, TAGS, ZERO, MANY)
+    text = FLAG.sub("", FENCE.sub("", text)) if rule == "hidden-text" else text
+    found = next((m for p in patterns if (m := p.search(text))), None)
+    return text.count("\n", 0, found.start()) + 1 if found else None
+
+
+FENCE = re.compile("(?m)^\u200b(?=```)")  # a known way to show a code block in a code block
+
+
+def content_findings(path, text, is_text=True):
     """Check the text of one file. The messages never contain file content."""
-    if not text.isascii():
-        if TURN.search(text) or ROW.search(text) or TAGS.search(FLAG.sub("", text)):
+    if is_text and not text.isascii():
+        rest = FLAG.sub("", text)
+        if TURN.search(rest) or ROW.search(rest) or TAGS.search(rest) or len(MANY.findall(without_direction(rest))) >= 10:
             yield "hidden-text", "block", "The file has invisible characters. A person sees a different text than the AI or the computer."
-        elif is_instruction(path) and ZERO.search(text):
+        elif is_instruction(path) and ZERO.search(FENCE.sub("", text)):
             yield "hidden-text", "block", "Instructions for AI tools have invisible characters."
     if is_instruction(path) and ORDERS.search(text):
-        yield "agent-orders", "block", "Instructions for AI tools have a dangerous order, such as \"ignore the rules\" or a download that runs at once. Read the file."
+        yield "agent-orders", "block", "Instructions for AI tools have words of a dangerous order, such as \"ignore the rules\" or a download that runs at once. It can also be a warning about such an order. Read the line."
     parts = path.split("/")
     name, parent = parts[-1], parts[-2] if len(parts) > 1 else ""
     lower = name.lower()
@@ -175,7 +226,7 @@ GIT_SAFE = re.compile(
     r"|remote\..*\.(fetch|push|tagopt|prune|mirror|skipdefaultupdate|gh-resolved)|remote\.pushdefault"
     r"|branch\..*\.(remote|merge|rebase|pushremote|description|vscode-merge-base|github-pr-\w+|gh-merge-base)|branch\.(autosetup\w+|sort)"
     r"|submodule\..*\.(active|branch)|submodule\.active|lfs\.repositoryformatversion|extensions\.(objectformat|worktreeconfig|refstorage)"
-    r"|gc\.(auto\w*|pruneexpire|reflogexpire.*)|maintenance\.(auto|strategy)|color\..*|column\..*|advice\..*|status\..*|log\.\w+|rerere\..*|index\.\w+"
+    r"|gc\.(auto\w*|pruneexpire|reflogexpire.*)|maintenance\.(auto|strategy)|color\..*|column\..*|advice\..*|status\..*|log\.(date|abbrevcommit|decorate|graphcolors|mailmap|showsignature|follow|showroot|diffmerges)|rerere\..*|index\.\w+"
     r"|feature\..*|pack\.\w+|diff\.(algorithm|renames|colormoved|mnemonicprefix|noprefix|context)|i18n\..*|tag\.sort)$", re.I)
 GIT_SAFE_ADDRESS = re.compile(r"^(https://|ssh://|git@|[\w.-]+@[\w.-]+:|file://|/|\.\.?/)[^\s]*$")
 GIT_SAFE_ALIAS = re.compile(

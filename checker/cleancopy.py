@@ -24,7 +24,7 @@ import tempfile
 import urllib.parse
 from pathlib import Path
 
-from . import judge, rules
+from . import integrity, judge, rules
 from .core import Checker, Incomplete, clean
 
 BLANK = "REDACTED"
@@ -49,7 +49,7 @@ def committed(checker, ref):
 
 def open_values(checker):
     """The found values with no decision of a person."""
-    return {v for fid, v in checker.value_of.items() if checker.found.get(fid, {}).get("blocks", True)}
+    return {v for fid, v in checker.value_of.items() if checker.found.get(checker.listed.get(fid, fid), {}).get("blocks", True)}
 
 
 def common(value):
@@ -126,7 +126,7 @@ def left(root, values):
 
 
 def git(root, *args):
-    env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TEMPLATE_DIR": ""}
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TEMPLATE_DIR": "", "PATH": integrity.safe_path()}
     try:
         run = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false",
                               "-c", "core.safecrlf=false", *args], cwd=root, env=env, capture_output=True, timeout=600)
@@ -146,9 +146,10 @@ def repository(root):
     (root / ".git/info/attributes").write_text("* -working-tree-encoding -filter -ident -text\n")
 
 
-def make(project, out=None, ref="HEAD"):
+def make(project, out=None, ref="HEAD", work=None):
     """Returns a dict with the result. The folder exists only if no secret was found in it at the end."""
-    source = Checker(project)
+    source = Checker(project, work=work)
+    work = source.work
     if not source.git_dir():
         raise Incomplete("The project is not a Git repository.")
     final = Path(out) if out else source.root.with_name(source.root.name + "-clean")
@@ -160,6 +161,7 @@ def make(project, out=None, ref="HEAD"):
     if any(final.parent.glob(PREFIX + "*")):
         raise Incomplete(f"An old copy that was not finished is beside the project. It can have secrets. Delete the folders with the name {PREFIX}* first.")
     commit, listing = committed(source, ref)
+    work.stage("1. Check the project, with its history")
     if source.run("join")["verdict"] == "incomplete":
         raise Incomplete("The check of the project did not run fully. Run agent-safe check --at join, and read the reason.")
     values = open_values(source)
@@ -170,11 +172,11 @@ def make(project, out=None, ref="HEAD"):
         """A name for the terminal, without a secret."""
         source.prepare_hiding()
         return source.hide(clean(name))
-    work = Path(tempfile.mkdtemp(prefix=PREFIX, dir=final.parent))  # only this user can read it
+    hidden = Path(tempfile.mkdtemp(prefix=PREFIX, dir=final.parent))  # only this user can read it
     states = []
 
     def check(point):
-        checker = Checker(root, decisions_of=project)
+        checker = Checker(root, decisions_of=project, work=work)
         states.append(checker.state)
         result = checker.run(point)
         if result["verdict"] == "incomplete":
@@ -183,10 +185,13 @@ def make(project, out=None, ref="HEAD"):
         source.quiet |= checker.quiet
         return checker, result
     try:
-        root = work / "copy"
+        root = hidden / "copy"
         root.mkdir(mode=0o700)
         left_out, skipped = [], 0
+        work.stage("2. Write the copy")
+        work.step("copy-files", len(listing), "files")
         for mode, oid, name in listing:
+            work.tick()
             if mode not in ("100644", "100755"):
                 skipped += 1
                 continue
@@ -202,13 +207,17 @@ def make(project, out=None, ref="HEAD"):
             path.write_bytes(data)
             path.chmod(0o700 if mode == "100755" else 0o600)
         blanked = {}
-        for _ in range(ROUNDS):
+        for turn in range(ROUNDS):
+            work.stage(f"3. Check the copy, and blank each secret. Round {turn + 1}")
             repository(root)
             # Git must know the files, or the checker does not read folders such as venv/. With -N, Git saves no content.
             git(root, "add", "-A", "-f", "-N")
             checker, result = check("room")
             values |= open_values(checker)
+            work.step("copy-blank", unit="values")
             changed = blank(root, checker, values)
+            work.tick(sum(changed.values()))
+            work.end()
             for name, n in changed.items():
                 blanked[name] = blanked.get(name, 0) + n
             if not changed:
@@ -216,6 +225,7 @@ def make(project, out=None, ref="HEAD"):
         bad = left(root, values)
         if changed or bad:
             raise Incomplete("A secret is still in the copy, or in the name of a file, so the copy was deleted. Look at: " + ", ".join(sorted({shown(n) for n in bad or changed})[:5]))
+        work.stage("4. Check the finished copy again")
         repository(root)
         git(root, "add", "-A", "-f")
         git(root, "commit", "-q", "--allow-empty", "--no-verify", "-m", f"Clean copy of commit {commit}")
@@ -229,6 +239,6 @@ def make(project, out=None, ref="HEAD"):
                     blanked={shown(n): c for n, c in blanked.items()},
                     risks=[(shown(f["places"][0]["file"]), f["message"]) for f in result["findings"] if f["blocks"]])
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(hidden, ignore_errors=True)
         for state in states:
             shutil.rmtree(state, ignore_errors=True)

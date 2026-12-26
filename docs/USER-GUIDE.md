@@ -1,5 +1,22 @@
 # User guide
 
+## Which command do I need?
+
+**Start with `report`.** It is for people. The other commands are for special work.
+
+| You want | Command |
+|---|---|
+| A menu, and no commands to learn | `agent-safe` |
+| The answer: can an AI agent use this project? | `agent-safe report PROJECT` |
+| A copy for the agent, because you cannot repair everything today | `agent-safe clean-copy PROJECT` |
+| To close a finding, after you looked at it | `agent-safe decide PROJECT ID ...` |
+| To stop new secrets before each commit | `agent-safe install-hook PROJECT` |
+| To examine the tool itself | `agent-safe doctor` |
+
+`report` and `check --at join` do the same full check. `report` also writes a page with the repairs. `check` is for programs and hooks.
+
+**The menu** starts these commands for you. It cannot close a finding, because that needs a name and a reason. It asks for a folder only, never for a password.
+
 ## 1. Make a report
 
 ```sh
@@ -11,7 +28,10 @@ agent-safe report PROJECT --csv            # also writes a table for a spreadshe
 The report must be outside the project, because an agent can read each file in the project.
 It has no secret values, but it shows where secrets are. **Do not put it in a public place.**
 
-A small project takes some seconds. A very large one can take some minutes.
+A small project takes some seconds. A very large one can take many minutes. The screen shows each step and real counts.
+To stop, press Ctrl-C. Then there is no answer, and no report.
+
+For a terminal without colors, use `--plain`, or set `NO_COLOR=1`.
 
 ## 2. Read the report
 
@@ -21,7 +41,10 @@ A small project takes some seconds. A very large one can take some minutes.
 | How to get to YES | The steps, in the correct order |
 | Issues and resolutions | Each group of problems, with two or three repairs |
 | Notes | Small things that do not stop the work |
+| What the tool did | Each step with its count and time, and if the network was off |
 | Limits | What the tool did not read |
+
+**Build folders** such as `target` or `dist` have their own group. The tool reads them, because a build can contain a key. The best repair is to delete the folder before an agent starts.
 
 | Word | Meaning |
 |---|---|

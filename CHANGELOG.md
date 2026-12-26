@@ -1,5 +1,36 @@
 # Changes
 
+## 0.10.0, 2026-12-26
+
+- **A live view.** You see each step, real counts, and what was found until now. If a part gives no count, the screen says so. It never shows a name from the project.
+- **The report has a new part, "What the tool did":** each step, its count, its time, and the state of the tool itself.
+- **Faster:** several readers work at the same time, one on each processor. The result is the same.
+- **Repaired, important:** two Git settings and a false commit cache in a project could hide a part of the history, and the answer was YES. This was also in 0.9.1.
+- **Repaired, important:** a tag that points directly to a file was not read. Text in old Russian, Chinese or European encodings was not read, and nobody said so.
+- Repaired: text in the store of Git LFS, in a merge conflict, in the name of an author and in extra headers of a commit is now read.
+- More types of invisible characters are found.
+- The report shows how many files are not text.
+- Repaired: a program with the name `git` or `python3` in the project could run, if the project was in `PATH`.
+- Repaired: a closed terminal left temporary copies on the disk.
+- Repaired: an old version larger than 100 MB was left out with no message.
+- **A better reader:** two new blind exams showed 14 and 10 misses. The tool now knows about 20 more forms, for example passwords in PowerShell, network switches, notebooks, chats and mails. The official blind score is 40 of 50. On the same exam, 0.9.1 finds 35.
+- **"Do this first":** below the answer, the terminal shows the first action for the three most important groups. The page has all repairs.
+- **Large backups are faster:** equal pictures and backup files are scanned one time, and each finding shows all their names.
+- Orders for AI tools are "possible" and not "certain", because a file can also warn about such an order. The report shows the line.
+- **Build folders** have their own group, with their own repair. The tool still reads them, because a build can contain a key.
+- **Fewer false findings:** pictures, backups and build files have no "invisible characters". A list with 50 or more random texts in one file is one finding, and one decision.
+- **Fewer rows for large files:** four or more files larger than 100 MB in one folder, such as backups, are one finding. It still stops the answer, and a new file needs a new decision.
+- Measures such as `11-second`, colors, versions and cut texts of Windows programs near the word "pass" are not passwords. A setting with the name "password" still keeps its value. Normal direction signs in Arabic and Hebrew text are not "invisible characters".
+- A very long line is not cut in the middle of a name. Before, a part of a random text could look like a password setting.
+- An empty file that is closed for you does not stop the answer. A closed file with content still does.
+- If a part cannot be read, the live view says it immediately, not only at the end.
+- **The network is off** during a check, on Linux. The system closes it for the tool and the scanner. If this is not possible, the tool says so.
+- **The scanner is compared with its SHA-256 before each scan.** Before, this happened only at the installation. A changed scanner is not used, and the answer is NOT KNOWN.
+- **`SHA256SUMS`:** the report, the live view and `doctor` name each changed file of the tool.
+- Python loads no packages of the user, no `PYTHON*` variables and no saved bytecode.
+- **A terminal app:** `agent-safe` without a command opens a menu. Select the work, give the folder, and it starts.
+- **Pictures:** a large logo, and a robot at a gate. The gate is open, closed or in doubt, as the answer is.
+
 ## 0.9.1, 2026-12-25
 
 - Repaired: a random key that ends like a number, such as `0x7`, was missed in an address or a header. In a test with fake keys, this was about 1 in 13,000.

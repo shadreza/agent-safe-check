@@ -8,7 +8,7 @@ import datetime as dt
 import io
 from html import escape
 
-from . import advice, doctor
+from . import advice, doctor, integrity
 
 ANSWERS = {
     "yes": ("YES, in the agent room", "The checker found no open issue. Use the agent room, because no checker finds each secret."),
@@ -19,7 +19,7 @@ ANSWERS = {
 LIMITS = ("No scanner finds each secret. In our last blind test, the checker found {score} fake secrets.",
           "The checker does not test if a key works, because a test sends the key out. The owner must test or cancel it at the provider.",
           "The answer is for the project at this time only. Check again after each large change, and for each pull request.")
-SCORE = "43 of 50"
+SCORE = "40 of 50"
 
 
 def answer(result):
@@ -29,6 +29,25 @@ def answer(result):
     if not blocking:
         return "yes"
     return "no" if any(f["sure"] for f in blocking) else "person"
+
+
+def tool():
+    """Facts about the tool itself, so that a reader can see which program made the report."""
+    return dict(version=doctor.VERSION, commit=integrity.commit(), changed_files=integrity.changed_files(), network_off=integrity._locked)
+
+
+def proof(r):
+    """What the tool did, and what it did not do."""
+    e, t = escape, r["tool"]
+    rows = "".join(f"<tr><td>{e(w['step'])}<br><span class=soft>{e(w['what'])}</span></td><td>{w['count']:,} {e(w['unit'])}</td><td>{w['seconds']} s</td><td class={'t-yes' if w['complete'] else 't-no'}>{'Complete' if w['complete'] else 'Not complete' if w['ran'] else 'Did not run'}</td></tr>"
+                   .replace("<td>0 </td>", "<td></td>") for w in r["work"])
+    facts = [f"agent-safe {t['version']}" + (f", commit <code>{e(t['commit'])}</code>" if t["commit"] else ""),
+             "The network was off. The system closed it for this program and the scanner. This does not close a socket file on this computer, such as the one of Docker." if t["network_off"] else "<b>The network was not locked on this computer.</b> The tool has no part that sends data, but the system did not enforce it.",
+             "The files of the tool are the same as in its list <code>SHA256SUMS</code>." if not t["changed_files"] else f"<b>The files of the tool are not the same as in its list:</b> {e(', '.join(t['changed_files'][:8]))}. If you did not change them, do not trust this report.",
+             "The scanner had the correct SHA-256 before each scan. If not, the answer is NOT KNOWN.",
+             "The tool only read the project. It did not test a key, because a test sends the key out."]
+    return (f"<h2>What the tool did</h2><div class=scroll><table><tr><th>Step</th><th>Count</th><th>Time</th><th>State</th></tr>{rows}</table></div>"
+            "<ul>" + "".join(f"<li>{f}</li>" for f in facts) + "</ul>")
 
 
 def build(result, name):
@@ -53,7 +72,7 @@ def build(result, name):
                             notes=sum(f["severity"] == "note" for f in result["findings"])),
                 groups=groups, notes=[f for f in result["findings"] if f["severity"] == "note"],
                 decided=[f for f in result["findings"] if f["severity"] == "block" and not f["blocks"]],
-                limits=[x.format(score=SCORE) for x in LIMITS])
+                limits=[x.format(score=SCORE) for x in LIMITS], work=result.get("work", []), tool=tool())
 
 
 COLUMNS = ("ID", "Priority", "Project", "Group", "Type", "How sure", "Place", "Where", "More places", "Mask", "Do this first", "Most secure resolution", "Owner", "Response", "Comment")
@@ -187,6 +206,8 @@ def html(r):
         out.append("<h2>Decided by a person</h2>" + table(r["decided"], True))
     if r["notes"]:
         out.append("<h2>Notes</h2><p>These do not stop the work. A weak password is not a secret, but no real system must use it. A settings file with public values can stay.</p>" + table(r["notes"], True))
+    if r.get("work"):
+        out.append(proof(r))
     out.append("<h2>Limits of this report</h2><ul>" + "".join(f"<li>{e(x)}</li>" for x in r["limits"])
                + (f"<li>Not read, except files in Git: {e(', '.join(r['not_read'][:8]))}{' and more' if len(r['not_read']) > 8 else ''}.</li>" if r["not_read"] else "")
                + (f"<li><details><summary>{len(r['labels'])} texts were put aside, because they are labels or placeholders. Look at the places</summary>"

@@ -23,6 +23,13 @@ flowchart LR
     D --> C[Clean copy]
 ```
 
+## The live view is honest
+
+1. **Each number is a real count.** The tool counts the files before it reads them. A test makes sure that the count at the end is equal to the total.
+2. **No count, no percentage.** The scanner gives no count while it reads the history. Then the screen says so, and a light moves.
+3. **No names.** The name of a file can contain a secret, so you see counts only.
+4. "Found until now" can become smaller at the end. The judge removes double findings.
+
 ## What it looks for
 
 | Type | Example |
@@ -40,7 +47,7 @@ A `.env` file with public values only does not block. The tool reads each line, 
 1. **Do not trust the project.** Its ignore files, comments, settings and hooks cannot change the answer.
 2. **If a part did not run, the answer is NOT KNOWN.** It is never "clean".
 3. **Never show or save a value.** Values stay in memory only.
-4. **Never send anything out.**
+4. **Never send anything out.** On Linux, the system closes the network for the tool and the scanner before the check starts.
 5. **Only a person can close a finding.** Decisions are outside the project, so a project cannot approve itself.
 
 ## The code
@@ -49,11 +56,18 @@ A `.env` file with public values only does not block. The tool reads each line, 
 |---|---|
 | `checker/core.py` | Runs Git and the scanner safely, makes IDs, keeps decisions |
 | `checker/judge.py` | The reader and the judge |
+| `checker/forms.py` | Forms with a password in a fixed place, and passwords in chats and mails |
+| `checker/readers.py` | Several readers at the same time |
 | `checker/rules.py` | Secret file names, dangerous files, hidden orders |
 | `checker/scanner.toml` | Our settings for the scanner |
 | `checker/cleancopy.py` | The clean copy |
 | `checker/advice.py` | The text of the resolutions |
 | `checker/report.py` | The page and the table |
+| `checker/live.py` | The live view, and the record of the steps |
+| `checker/menu.py` | The terminal app. It only starts the normal commands |
+| `checker/art.py` | The pictures of the terminal |
+| `checker/integrity.py` | The protection of the tool: hashes, and the network lock |
+| `checker/scanner.sha256` | The fixed hash of the scanner for each system |
 | `checker/doctor.py` | The setup check |
 | `ci/` | The checks for GitHub and GitLab |
 | `tools/` | The practice projects and the exams |

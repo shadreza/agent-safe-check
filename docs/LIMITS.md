@@ -8,13 +8,16 @@ We ask a different AI agent to write a project with fake secrets. This agent doe
 It also writes "decoys": text that looks like a secret, but is not one.
 **Only the first run on a new project is an honest test.** After it, we look at the misses and repair them.
 
-| Test project | Before the new reader | First run (blind) | After repairs (not blind) |
+| Test project | Older version | First run (blind) | After repairs (not blind) |
 |---|---|---|---|
 | Web shop, Japanese and English | 27 of 50 | 40 of 50 | 49 to 50 |
-| **Logistics company** | **30 of 50** | **43 of 50** | 47 to 50 |
+| Logistics company | 30 of 50 | 43 of 50 | 49 to 50 |
+| Clinic, with German, French and Japanese | 37 of 50 (0.9.1) | 36 to 38 of 50 | 48 to 50 |
+| **School, with Spanish, Italian and Portuguese** | **35 of 50 (0.9.1)** | **39 to 40 of 50** | 47 to 50 |
 
-**The official number is 43 of 50.** Easy: 10 of 10. Medium: 18 of 20. Hard: 15 of 20.
+**The official number is 40 of 50.** Easy: 10 of 10. Medium: 19 of 20. Hard: 10 or 11 of 20.
 In this test, 3 or 4 of 40 decoys gave a false alarm.
+So expect that the tool misses about one of five secrets in a new project, and about half of the hard ones.
 
 Clean copy: three test projects had 140 fake secrets. **One stayed in the copy.**
 
@@ -35,7 +38,14 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 1. **It does not test if a key works.** A test sends the key out. The owner tests or cancels it at the provider.
 2. It does not look for old packages or for mistakes in the code. Use Trivy and Semgrep for this.
 3. It does not replace a sandbox. A "YES" is about files, not about the actions of an agent.
-4. It does not protect against a program that already runs as your user.
+4. It does not protect against a program that already runs as your user. Such a program can also change this tool, and then the tool can lie about itself.
+5. It can close the network on Linux only, and not on each Linux system. The first lines of the live view and the report say if it is closed.
+   The lock does not close a socket file on the same computer, such as the one of Docker, and the root user can open it again. So do not run this tool as root.
+6. If a project has an active Python environment, close it first (`deactivate`). A bad project can put a false `agent-safe` in it.
+7. Do not change the project during a check. A program that moves a file away and back can hide it.
+8. A very careful attacker can still hide a message in invisible letters, or a key in a false signature of a commit. The tool finds the known ways.
+9. If somebody kills the tool with `kill -9`, copies of the files can stay in a temporary folder with the name `agent-safe-...`. Delete it.
+10. `--at pr --base NAME` trusts the name. A person who can change the project can move a branch name. In a pipeline, use the full commit ID from GitHub or GitLab, as our templates do.
 
 ## False alarms
 

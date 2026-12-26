@@ -66,12 +66,12 @@ TECH = re.compile(
     r"|redis|ubuntu|debian|alpine|windows|win|web|auth|log|smtp|imap|port|step|phase|issue|pr|fix|ver|version|release|sprint|week|day|page|line|user|test|area|host|db|app|api|srv|server|x|v|q|fy|cve|ise|ie|rev"
     r"|curve|secp|p|chacha|poly|blake|crc|int|uint|float|vt|col|row|item|level|tier|zone|az|us|eu|ap|room|floor|gate|dock|bay|unit|no)[-_]?\w{0,4}[-_.]?\d+\w{0,5})$", re.I)
 SKIP_TOKEN = re.compile(
-    r"^v?\d+(?:[.:/-]\d+)+(?:[-.+]?[a-z][\w.]{0,10}|:\w+)?$|^\d+x\d+(?:x\d+)?(?:px|cm|mm)?$|[?&]\w+(?:=|$)|^\d+[a-z%]{0,3}$|^\d{4}-\d\d-\d\dT|^[\w-]+(?:\.[a-z][\w-]*)+$"
+    r"^1password$|^hmac[-_]?(?:sha|md)[-_]?\d+$|^v?\d+(?:[.:/-]\d+)+(?:[-.+]?[a-z][\w.]{0,10}|:\w+)?$|^\d+x\d+(?:x\d+)?(?:px|cm|mm)?$|[?&]\w+(?:=|$)|^\d+[a-z%]{0,3}$|^\d{4}-\d\d-\d\dT|^[\w-]+(?:\.[a-z][\w-]*)+$"
     r"|^#\d+$|^[\w.+-]+@[\w-]+\.[\w.-]+$|^@|^--?[a-z]|^&\w+;|\(\)$|^\w+\(|^\d+(?:st|nd|rd|th|px|ms|kb|mb|gb|min|hrs?)$", re.I)
 NAME_WITH_NUMBER = re.compile(r"(?:sha|md|aes|base|utf|oauth|crc|bcrypt|argon|pbkdf|http|ipv|rsa|ed|hs|rs|es|uuid|int|uint|float|x)[-_]?(?:1|2|3|4|5|6|7|8|16|32|64|128|224|256|384|512|25519)(?!\d)", re.I)
 # Shapes that are never a password: a sortable ID (ULID), a file name, a name that starts with a date or number, a security notice, a version.
 NAME_SHAPE = re.compile(r"Controller@\w+$|^last-\d+-\w+$|^[01][0-9A-HJKMNP-TV-Z]{25}$|\.(?:md|php|py|js|ts|vue|json|ya?ml|sql|rb|go|java|kt|cs|png|jpe?g|svg|gif|pdf|csv|txt|html?|css|sh|xml|zip|gz|log)(?::[\d-]+)?$"
-                        r"|^\d{4}[-_]\d\d[-_]\d\d[-_T]|^\d{2,4}(?:-[a-z]{2,}){2,}$|^GHSA-|^v\d+\.\d+|^[a-z][\w./-]*:[\^~]?\d+(?:\.\d+)*$|\?\w+$|/\d{8}-|^[a-z]+\d*\.[A-Z][A-Za-z]+$|(?<![A-Za-z0-9])0x[0-9a-f]+$")
+                        r"|^\d{4}[-_]\d\d[-_]\d\d[-_T]|^\d{2,4}(?:-[a-z]{2,}){2,}$|^GHSA-|^v\d+\.\d+|^[a-z][\w./-]*:[\^~]?\d+(?:\.\d+)*$|^[\w.-]*[/.][\w./-]*\?\w+$|/\d{8}-|^[a-z]+\d*\.[A-Z][A-Za-z]+$|(?<![A-Za-z0-9])0x[0-9a-f]+$")
 SKIP_CASED = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$|^[A-Z]{2,10}-\d+$")  # DB_HOST, JIRA-123
 URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,12}://[^\s\"'<>|)\]]+", re.I)
 PATHS = re.compile(r"(?<![\w!@#$%])(?:~|\.{1,2})?/?(?:[\w.@-]+/){2,}[\w.@*-]*|(?<!\S)(?:~|\.{0,2})/[\w./-]+")
@@ -94,11 +94,51 @@ def text_of(data):
             return data.decode(name)
         except UnicodeDecodeError:
             pass
+    bad = 0
+    for at in range(0, len(data), 65536):  # stop early if it is certain that this is not text. It makes large backups much faster
+        bad += max(0, data[at:at + 65536].decode("utf-8", "replace").count("\ufffd") - 2)  # not the 2 cuts at the ends of the part
+        if bad * 20 >= len(data):
+            return None
     text = data.decode("utf-8", "replace")
     return text if text.count("\ufffd") * 20 < len(text) else None
 
 
+CONTROL = bytes({*range(9), *range(14, 27), *range(28, 32)})
+
+
+def looks_like_text(data):
+    """Text in an old encoding, such as Russian or Chinese, has strange bytes but almost no control bytes. A picture has many."""
+    return len(data) - len(data.translate(None, CONTROL)) <= len(data) // 100
+
+
+def views(data, must=False):
+    """Each way to read the bytes as text. `must` is for a file that is text by its name. Empty: this is not text.
+    A password has simple letters, so it is correct in each of these encodings."""
+    text = text_of(data)
+    simple = data.replace(b"\0", b"")
+    out = [text.replace("\0", "")] if text is not None else [simple.decode("latin-1")] if must or looks_like_text(data) else []
+    if out and (data[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\0" in data):  # a false or missing mark of UTF-16 or UTF-32
+        more = simple.decode("utf-8", "replace")
+        if more != out[0]:
+            out.append(more)
+    if out and not data.isascii():  # a strange byte before a token must not take its first letter
+        more = simple.decode("utf-8", "replace")
+        if "\ufffd" in more and more not in out:
+            out.append(more)
+    return out
+
+
+VAULT = re.compile(r"(?:op|vault|bao|doppler|ssm|keychain)://([\w .-]{1,60}(?:/[\w .-]{1,60}){1,6})$")  # the address of a value in a password store
+
+
+ARN = re.compile(r"arn:aws[a-z-]{0,10}:(?:secretsmanager|ssm|kms|iam):[a-z0-9-]{0,20}:\d{12}:[\w/:.+=@-]{1,200}$")  # the address of a thing in AWS
+
+
 def is_placeholder(value):
+    if ARN.match(value):
+        return True
+    if (m := VAULT.match(value)) and not any(random_text(part, 14) for part in m.group(1).split("/")):
+        return True
     if len(value) > 300:  # no placeholder is so long, and a pattern can be slow with a long text
         return len(set(value)) < 3
     return bool(PLACEHOLDER.search(value) or HASHES.match(value) or is_template(value)) or len(set(value)) < 3
@@ -106,6 +146,19 @@ def is_placeholder(value):
 
 def is_weak(value):
     return value.lower().strip("!") in WEAK or value.lower() in WEAK
+
+
+# 11-second, 1920-wide, 32-bit, 44-site, 1440-like
+MEASURE = re.compile(r"^\d{1,5}-(?:bits?|bytes?|seconds?|minutes?|hours?|days?|weeks?|months?|years?|frames?|pixels?|pages?|sites?|lines?|columns?|rows?|steps?|points?|parts?|items?|words?|chars?|characters?"
+                     r"|digits?|letters?|wide|tall|high|long|deep|like|core|thread|way|fold|inch|sided)$", re.I)
+CUT = re.compile(r"^%\w{1,60}(?::~-?\d{1,4}(?:,-?\d{1,4})?)?%$")  # %NAME% and %NAME:~0,3%: a part of a variable in a Windows program
+COLOR = re.compile(r"^#(?:[0-9a-f]{6}|[0-9a-f]{8})$", re.I)
+RELEASE = re.compile(r"^v?\d{1,4}\.\d{1,4}\.\d{1,6}-(?:alpha|beta|rc|dev|pre|next|canary|nightly|test|snapshot|[a-z]{2})[.\d]{0,10}(?:\+[a-z]{1,12}[.\d]{0,10})?$", re.I)  # 1.2.3-rc.1+build.5
+
+
+def plain_form(token):
+    """A measure, a cut text, a color or a version. Only for text around a word: a setting with the name "password" keeps its value."""
+    return bool(MEASURE.match(token) or CUT.match(token) or COLOR.match(token) or RELEASE.match(token))
 
 
 def technical(token):
@@ -125,7 +178,7 @@ def invented(token):
         return False
     if re.fullmatch(r"[0-9a-f]{40,}", token):  # a hash, or the ID of a commit
         return False
-    if technical(token) or SKIP_TOKEN.match(token) or UUID.match(token) or re.search(r"[(){}\[\]<>;\\]", token):
+    if technical(token) or plain_form(token) or SKIP_TOKEN.match(token) or UUID.match(token) or re.search(r"[(){}\[\]<>;\\]", token):
         return False
     if NAME_WITH_NUMBER.search(token) and not signs:  # wrapperSha256Sum
         rest = NAME_WITH_NUMBER.sub("", token)
@@ -257,7 +310,7 @@ def sentence(text, file):
         key = re.search(KEY_WORD, about, re.I)
         access = re.search(ACCESS_WORD, about, re.I)
         for m in re.finditer(r"(?:^|[\s「(（:：])([\w.@+-]{2,60}) ?[/／] ?([^\s/「」()（）、。,]{8,64})(?=$|[\s」)）、。,;])", part):
-            if invented(m.group(2)) and " " in m.group():  # user / password
+            if invented(m.group(2).rstrip(".")) and " " in m.group():  # user / password
                 yield m.group(2), n, False
         if not password and not key and not access:
             continue
@@ -285,7 +338,8 @@ def table(text, file):
     if len(names) < 2 or max(map(len, names)) > 40:
         return
     for at, name in enumerate(names):
-        if not re.fullmatch(r".{0,20}(?:" + PASSWORD_WORD + "|" + SECRET_NAME + r"|\bkey|キー).{0,12}", name, re.I) or re.search(r"hash|_at\b|expir|policy|reset|length|public", name, re.I):
+        weaker = bool(re.fullmatch(r"zugang\w{0,10}|kennung", name, re.I))  # it can also be the name of a user
+        if not weaker and not re.fullmatch(r".{0,20}(?:" + PASSWORD_WORD + "|" + SECRET_NAME + r"|\bkey|キー).{0,12}", name, re.I) or re.search(r"hash|_at\b|expir|policy|reset|length|public", name, re.I):
             continue
         for n, row in enumerate(rows[1:], 1):
             got = cells(row)
@@ -294,8 +348,10 @@ def table(text, file):
                     break
                 continue
             value = got[at]
+            if weaker and not (invented(value) and re.search(r"[a-z]", value) and re.search(r"[A-Z]", value) and sum(c.isdigit() for c in value) >= 3):
+                continue
             if re.fullmatch(r"[^\s]{5,200}", value) and value.isascii() and not is_placeholder(value) and (invented(value) or random_text(value) or is_weak(value)):
-                yield value, n, True
+                yield value, n, not weaker
 
 
 def login_call(text, file):
@@ -382,8 +438,13 @@ def assignment(text, file):
     for m in ASSIGN.finditer(text):
         name = re.search(r"[\w.-]{0,60}$", text[max(0, m.start() - 60):m.start()]).group() + re.match(r"[\w.-]+", m.group()).group()
         value, bare = m.group(2), m.group(3)
+        if re.search(r"arn:aws[a-z-]{0,10}:$", text[max(0, m.start() - 24):m.start()]):
+            continue  # arn:aws:secretsmanager:... is an address
         if NAME_IS_NOT_VALUE.search(name) or "public" in name.lower():
             continue
+        if len(name) >= 30 and len(re.findall(r"[A-Za-z](?=\d)|\d(?=[A-Za-z])", name)) >= 6 \
+                and re.search(r"[A-Za-z]\d|\d[A-Za-z]", re.search(r"[A-Za-z0-9]*$", text[max(0, m.start() - 60):m.start()]).group() + re.match(r"[A-Za-z0-9]*", m.group()).group()):
+            continue  # "pw" by chance in a random text is not a name. The reader for random texts sees the value
         value = value if value is not None else bare
         if bare and kind == "code" and not comment(text) or not value.isascii() or " " in value or is_placeholder(value):
             continue
@@ -510,11 +571,11 @@ def access_code(text, file):
         if m.group(4) or m.group(5):  # a command that gets a password
             if m.group(5) and not is_placeholder(value) or invented(value) or random_text(value) or is_weak(value):
                 yield value, line, True
-        elif (clear(value) and invented(value) or random_text(value)) and not is_placeholder(value):
+        elif (clear(value) and invented(value) or random_text(value)) and not is_placeholder(value) and not plain_form(value):
             yield value, line, False
 
 
-CIPHER = re.compile(r"^(?:aes|des|rsa|sha|hs|rs|es|ps|camellia|chacha|hmac|md|blowfish|pbkdf|ecdsa|ed)[-_/\d]", re.I)
+CIPHER = re.compile(r"^hmac(?:sha|md)\d|^(?:aes|des|rsa|sha|hs|rs|es|ps|camellia|chacha|hmac|md|blowfish|pbkdf|ecdsa|ed)[-_/\d]", re.I)
 ACCESS_CALLS = ("==", "!=", "equals", "ompare", "crypt", "ipher", "mac", "ign", "erify", "KeySpec", "ernet", "jwt", "JWT", "Jwt", "echo ", "printf ", "<<<", "open ")
 ACCESS_CODE = re.compile(
     r"""(?:===?|!==?|\bequals(?:IgnoreCase)?\(|\bcompare\w{0,20}\(|\bhash_equals\([^)\n]{0,80}?,)\s{0,3}["'`]([^\s"'`]{8,100})["'`]"""
@@ -525,7 +586,7 @@ ACCESS_CODE = re.compile(
 
 
 # The first look: only lines near one of these words are examined. A plain search is much faster than a pattern.
-WORDS = ("pass", "pwd", "kennwort", "contrase", "senha", "cred", "login", "log in", "log-in", "logs in", "log_in", "signin", "sign in", "sign-in", "sign_in",
+WORDS = ("zugang", "kennung", "pass", "pwd", "kennwort", "contrase", "senha", "cred", "login", "log in", "log-in", "logs in", "log_in", "signin", "sign in", "sign-in", "sign_in",
          "key", "token", "secret", "bearer", "webhook", "auth", "connect", "identified", "atob", "b64", "base64", "fromhex", "hex2bin", "unhexlify",
          "buffer.from", "decode", "mysql", "mariadb", "redis-cli", "lftp", "curlftpfs", "smbclient", "docker", "ftp", "sig=", "code=",
          "パス", "暗証", "合言葉", "ログイン", "認証", "アカウント", "キー", "トークン", "シークレット", "鍵", "密码", "密碼", "비밀번호")
@@ -561,6 +622,9 @@ def marked(text, kind):
     return sorted(places)
 
 
+WORD_END = re.compile(r"[\w.-]*$")
+
+
 def parts(text, lines, places):
     """The parts of the text near a key word: (first line number, text, the marked lines of the text)."""
     at, starts = 0, []
@@ -575,7 +639,8 @@ def parts(text, lines, places):
                 rows.append(n)
         elif p >= windows.get(n, 0):  # a very long line: only the text near the word
             begin = max(0, p - starts[n] - 400)
-            yield n, lines[n][begin:begin + 1400], False
+            whole = begin - len(WORD_END.search(lines[n][max(0, begin - 100):begin]).group())  # do not cut a name in two: its second half can look like a different name
+            yield n, lines[n][whole:begin + 1400], False
             windows[n] = starts[n] + begin + 1000
     start = end = None
     for n in rows:
@@ -602,7 +667,7 @@ def parts(text, lines, places):
 
 
 SEPARATOR = re.compile(r"[|,;\t]")
-COLUMN = re.compile(r"pass|pwd|\bpw\b|secret|token|key|cred|パスワード|キー|密码", re.I)
+COLUMN = re.compile(r"zugang|kennung|pass|pwd|\bpw\b|secret|token|key|cred|パスワード|キー|密码", re.I)
 
 
 def news(lines, old):
@@ -632,7 +697,7 @@ def read(text, file, old=None, deadline=None):
         for value, line, sure in results:
             v = Verdict("text-" + rule, value, first + line, level(value, file, sure))
             old = out.get((value, v.line))
-            if old is None or ORDER[v.level] > ORDER[old.level]:
+            if old is None or (ORDER[v.level], v.rule != "text-random") > (ORDER[old.level], old.rule != "text-random"):
                 out[value, v.line] = v
 
     if text.startswith("#!") and "." not in file.rsplit("/", 1)[-1]:
@@ -646,6 +711,8 @@ def read(text, file, old=None, deadline=None):
             keep("sql", sql(m.group(), file), text.count("\n", 0, m.start()))
     keep("random", random_value(text, file), 0)
     keep("access-code", access_code(text, file), 0)
+    for rule, value, line, sure in forms.find(text, file):
+        keep(rule, [(value, line, sure)], 0)
     for first, block, how in parts(text, lines, marked(text, kind_of(file))):
         if deadline and time.monotonic() > deadline:
             raise TooSlow
@@ -759,3 +826,6 @@ def check_hit(rule, match, value, file):
         return None
     guess = ("generic-password", "default-password", "xml-password", "generic-credential-uri", "curl-password", "sshpass-password")
     return level(value, file, True) if rule in guess else "sure"
+
+
+from . import forms  # noqa: E402  (at the end, because forms uses this file)

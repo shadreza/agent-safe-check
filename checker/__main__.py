@@ -1,4 +1,4 @@
-"""Command line for the checker. Exit status: 0 clean, 1 blocked, 2 incomplete."""
+"""Can an AI agent use this project? Start with: agent-safe report PROJECT"""
 import argparse
 import json
 import os
@@ -8,10 +8,52 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import cleancopy, doctor, report
+from . import cleancopy, doctor, integrity, live, menu, readers, report
 from .core import HOOK, Checker, Incomplete
 
 EXIT = {"clean": 0, "blocked": 1, "incomplete": 2}
+
+
+HELP = """which command do I need?
+  You want a menu                              agent-safe
+  You are a person, and you want the answer    agent-safe report PROJECT
+  You cannot repair everything today           agent-safe clean-copy PROJECT
+  A finding is wrong, or its key is cancelled  agent-safe decide PROJECT ID ...
+  Stop new secrets before each commit          agent-safe install-hook PROJECT
+  Something does not work                      agent-safe doctor
+
+"report" and "check --at join" do the same full check. "report" also writes a page with the resolutions.
+"check" is for programs and hooks: it gives text or data, and an exit status.
+
+exit status: 0 no open issue, 1 an open issue, 2 the check did not run fully"""
+
+
+def begin(a, big=True):
+    """Close the network, then select how to show the work. Only a terminal gets the live view."""
+    off = integrity.lock_network()
+
+    def stop(number, _):
+        for name in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # a second signal must not stop the clean-up
+            signal.signal(name, signal.SIG_IGN)
+        raise KeyboardInterrupt if number == signal.SIGINT else SystemExit(2)
+    for name in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # a closed terminal must not leave a part of the work on the disk
+        signal.signal(name, stop)
+    if a.plain or getattr(a, "json", False) or not live.is_terminal(sys.stderr):
+        work = live.Work()
+        work.readers = readers.start() if big else None
+        return work
+    many = readers.start() if big else None  # before the screen starts its thread
+    screen = live.Screen()
+    screen.readers = many
+    changed = integrity.changed_files()
+    facts = [(True, "Reads only", "It does not change your project, and it starts no program of it"),
+             (True, "Network off", "The system closed it for this program and the scanner") if off else
+             (None, "Network", "This system cannot lock it. The tool has no part that sends data"),
+             (True, "No values", "You see counts and masks only. The full key is never shown or saved"),
+             (True, "Own files", f"The same as in SHA256SUMS. Commit {integrity.commit() or 'not known'}") if not changed else
+             (False, "Own files", f"CHANGED: {', '.join(changed[:3])}. If you did not do this, stop now")]
+    screen.open(doctor.VERSION, facts if big or changed else facts[1:2], logo=big)
+    return screen
 
 
 def show(result):
@@ -46,12 +88,9 @@ def save(path, text):
         raise
 
 
-def copy(a):
-    def stop(*_):
-        raise SystemExit(2)
-    for name in (signal.SIGTERM, signal.SIGHUP):  # a closed terminal must not leave a part of a copy
-        signal.signal(name, stop)
-    r = cleancopy.make(a.project, a.out, a.ref)
+def copy(a, work):
+    r = cleancopy.make(a.project, a.out, a.ref, work)
+    work.close()
     print(f"Clean copy of {r['commit']}: {r['folder']}")
     print(f"  Left out: {len(r['left_out'])} secret files" + "".join(f"\n    {n}" for n in r["left_out"][:30]))
     if r["skipped"]:
@@ -70,21 +109,21 @@ def copy(a):
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="agent-safe", description=__doc__)
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    c = sub.add_parser("check", help="check a project at one checkpoint")
+    ap = argparse.ArgumentParser(prog="agent-safe", description=__doc__, epilog=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", metavar="COMMAND")
+    r = sub.add_parser("report", help="START HERE. The full check, and a page with the answer, the issues and the resolutions")
+    y = sub.add_parser("clean-copy", help="make a copy for an AI agent: no Git history, no secret files, and each found secret is blanked")
+    c = sub.add_parser("check", help="for programs and hooks: the check at one checkpoint, without a page")
     c.add_argument("project")
     c.add_argument("--at", required=True, choices=["join", "room", "agent", "commit", "pr", "night"])
     c.add_argument("--base", help="for --at pr: the branch or commit to compare with")
     c.add_argument("--json", action="store_true")
     c.add_argument("--name", help="project name in the team decision folder (AGENT_SAFE_TEAM_DIR)")
-    r = sub.add_parser("report", help="check a project fully, and write a page with the issues, the resolutions and the answer for AI agents")
     r.add_argument("project")
     r.add_argument("--out", help="the page (HTML). Default: ~/agent-safe-reports/PROJECT-NUMBER.html")
     r.add_argument("--json", action="store_true", help="print the report as data, and write no page")
     r.add_argument("--csv", action="store_true", help="also write a table for a spreadsheet, beside the page")
     r.add_argument("--name", help="project name in the team decision folder (AGENT_SAFE_TEAM_DIR)")
-    y = sub.add_parser("clean-copy", help="make a copy for an AI agent: no Git history, no secret files, and each found secret is blanked")
     y.add_argument("project")
     y.add_argument("--out", help="the new folder. Default: PROJECT-clean beside the project")
     y.add_argument("--ref", default="HEAD", help="the branch or commit to copy. Default: HEAD")
@@ -102,17 +141,28 @@ def main():
     h.add_argument("project")
     sub.add_parser("doctor", help="examine the setup")
     ap.add_argument("--version", action="version", version=f"agent-safe {doctor.VERSION}")
+    for command in (c, r, y):
+        command.add_argument("--plain", action="store_true", help="no live view and no colors")
     a = ap.parse_args()
+    if not a.cmd:
+        if all(map(live.is_terminal, (sys.stdin, sys.stdout, sys.stderr))):
+            return menu.main()
+        ap.print_help()
+        return 2
     if a.cmd == "doctor":
         return doctor.main()
     if a.cmd == "check" and (a.at == "pr") != bool(a.base):
         ap.error("--base is required with --at pr, and only there")
+    work = live.Work()
     try:
+        if a.cmd in ("clean-copy", "check", "report"):
+            work = begin(a, big=a.cmd != "check" or a.at in ("join", "night"))
         if a.cmd == "clean-copy":
-            return copy(a)
-        checker = Checker(a.project, getattr(a, "name", None))
+            return copy(a, work)
+        checker = Checker(a.project, getattr(a, "name", None), work=work)
         if a.cmd == "check":
             result = checker.run(a.at, a.base)
+            work.close()
             print(json.dumps(result, indent=2)) if a.json else show(result)
             return EXIT[result["verdict"]]
         if a.cmd == "report":
@@ -127,6 +177,7 @@ def main():
                 raise Incomplete("Write the report to a file outside the project. Use --out.")
             result = checker.run("join")
             data = report.build(result, checker.safe_name(checker.root.name))
+            work.close()
             if a.json:
                 print(json.dumps(data, indent=2))
             else:
@@ -141,11 +192,22 @@ def main():
                         save(out.with_suffix(".old.csv"), old)  # the words of people must not be lost
                     save(table, report.sheet(data, old))
                 c = data["counts"]
-                print(f"Can an AI agent use this project? {data['answer_text']}\n{c['sure']} certain issues, {c['possible']} possible issues.\nReport: {checker.safe_name(str(out))}")
+                if isinstance(work, live.Screen) and live.is_terminal(sys.stdout):
+                    told = [f"{c['sure']} certain, {c['possible']} possible. {c['decided']} decided by a person, {c['notes']} notes."]
+                    told += [f"{len(g['findings']):>5}  {g['title']}" for g in data["groups"]]
+                    told += [f"NOT CHECKED: {p}" for p in data["problems"][:3]]
+                    work.answer(data["answer"], data["answer_text"], told)
+                    work.advice(data["groups"])
+                    print({"yes": "\nNext:   start the agent in a sandbox. No tool finds each secret.", "unknown": "\nNext:   read why a part did not run. Then check again.",
+                           "person": "\nNext:   open the report. A person looks at each possible issue. It has the repairs too."}.get(data["answer"], "\nNext:   open the report. For each group it has the repairs, the most secure one first."))
+                else:
+                    print(f"Can an AI agent use this project? {data['answer_text']}\n{c['sure']} certain issues, {c['possible']} possible issues.")
+                print(f"Report: {checker.safe_name(str(out))}")
                 if a.csv:
                     print(f"Table:  {checker.safe_name(str(out.with_suffix('.csv')))}")
             return EXIT[result["verdict"]]
         if a.cmd == "snapshot":
+            integrity.lock_network()
             checker.snapshot()
             print("Snapshot saved.")
         elif a.cmd == "decide":
@@ -166,15 +228,24 @@ def main():
             hook.write_text(HOOK)
             hook.chmod(0o755)
             print("Commit check installed.")
+    except KeyboardInterrupt:
+        work.close()
+        print("STOP: you stopped the check. There is no answer.", file=sys.stderr)
+        return 2
     except Incomplete as err:
+        work.close()
         print(f"STOP: {err}", file=sys.stderr)
         return 2
     except (OSError, UnicodeError) as err:  # not the text of the error: it can have a name from the project
+        work.close()
         print(f"STOP: a file or folder cannot be used ({type(err).__name__}).", file=sys.stderr)
         return 2
     except Exception as err:  # not the text of the error: it can have a value
+        work.close()
         print(f"STOP: the program stopped ({type(err).__name__}).", file=sys.stderr)
         return 2
+    finally:
+        work.close()  # also after a signal, so that the cursor comes back
     return 0
 
 

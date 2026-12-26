@@ -103,6 +103,15 @@ GROUPS = {
         [Option("Make the value at run time", "The test makes a random value for each run.", "Nothing to store, and no alarm.", "Recorded answers of servers need cleaning."),
          Option("Use a clear placeholder", "For example change-me or ${API_KEY}.", "Easy to read.", "Not possible if the test needs the correct format."),
          Option("Record a decision", "A person writes that the value is fake: false-positive, with an end date.", "No change in the code.", "The decision is for one value only.")]),
+    "build": Group(
+        "Secrets in a build folder",
+        "A build can copy a key from a settings file into its result. An agent can read it there. If you publish the build, each user can read it too.",
+        "Look at the certain ones. If a real key is there, cancel it, and find out why the build has it.",
+        [Option("Delete the build folder before the agent starts, and repair the build", "For example: cargo clean, or delete dist. Then change the build so that the program reads the key when it starts, not when it is built.",
+                "The key is not in the result, and also not in the published program.", "The next build needs more time."),
+         Option("Give the agent a clean copy", "Run agent-safe clean-copy PROJECT. The copy has only the files that Git has, so no build folder.",
+                "Quick, and the project does not change.", "A real key in a published build stays there. You must still cancel it."),
+         Option("Record one decision", "If a person looked, and all are false.", "Quick.", "A new build can need a new decision.")]),
     "vendor": Group(
         "Possible secrets in the code of other people",
         "This is a copy of a public package. A real secret of your company is not probable here, but it is possible.",
@@ -152,9 +161,10 @@ GROUPS["orders"] = Group(
     [Option("Remove the text", "Delete the invisible characters or the order. An editor that shows control characters helps.", "The order is gone.", "None."),
      Option("Leave the file out of the copy for the agent", "Use agent-safe clean-copy, and delete the file there.", "The project does not change.", "The agent does not get the normal instructions in the file."),
      Option("Read it, and record a decision", "A person writes: reviewed. Some documents explain such orders and are harmless.", "No change in the project.", "It depends on the care of the reader.")])
-ORDER = ("orders", "cloud", "api", "password", "private-key", "pipeline", "browser", "text", "file", "history", "test", "vendor", "command", "structure")
+ORDER = ("orders", "cloud", "api", "password", "private-key", "pipeline", "browser", "text", "file", "history", "test", "build", "vendor", "command", "structure")
 
 PIPELINE = re.compile(r"(^|/)(\.github|\.circleci|\.gitlab-ci[^/]*|jenkins[^/]*|bitbucket-pipelines\.yml|azure-pipelines\.yml|buildspec[^/]*|dockerfile[^/]*|containerfile[^/]*|[^/]*\.dockerfile)(/|$)", re.I)
+BUILD = re.compile(r"^((?:.*?/)?(?:target|dist|build|out|obj|\.next|\.nuxt|\.output|\.svelte-kit|DerivedData))/")  # the first build folder in a path
 VENDOR = re.compile(r"(^|/)(vendor|vendors|node_modules|bower_components|third[_-]?party|site-packages|dist-packages|[^/]+\.(dist|egg)-info|Pods)/", re.I)
 TEXT = re.compile(r"^\((commit|branch)|\.(md|markdown|txt|rst|adoc|log|html?|eml|csv|ipynb)$|(^|/)(docs?|wiki|notes?)/", re.I)
 TEST = re.compile(r"(^|/)(tests?|spec|specs|__tests__|e2e|cypress|fixtures?|testdata|cassettes?|mocks?)(/|$)|[._-](test|spec)\.\w+$|(^|/)test_[^/]*$", re.I)
@@ -164,7 +174,7 @@ BROWSER = re.compile(r"(^|/)(frontend|client|web|www|public|mobile|ios|android)/
 NAMES = {"hidden-text": "Invisible characters", "agent-orders": "Dangerous order for AI tools", "text-sentence": "Password or key in a sentence", "text-table": "Password in a table", "text-login-call": "User and password in code",
          "text-sql": "Password in SQL", "text-encoded": "Encoded password or key", "text-field": "Password or key in a field", "text-header": "Key in a header",
          "text-address": "Key in an address", "text-setting": "Password or key in a setting", "text-command": "Password in a command",
-         "text-random": "Random text that can be a key", "text-access-code": "Password in code that checks or encrypts", "weak-password": "Weak password",
+         "text-random": "Random text that can be a key", "random-list": "A long list of random texts", "text-access-code": "Password in code that checks or encrypts", "weak-password": "Weak password",
          "generic-password": "Password in a setting", "generic-api-key": "Key in a setting", "generic-credential-uri": "Password in an address",
          "settings-file": "Settings file without secrets", "secret-file": "Secret file", "secret-file-in-history": "Secret file"}
 
@@ -182,6 +192,8 @@ def group_of(finding):
     """The group of resolutions for one finding."""
     rule, kind, places = finding["rule"] or "", finding["kind"], finding["places"]
     now = [p for p in places if not p.get("commit")]
+    if finding.get("build"):
+        return "build"
     if kind == "secret" and not finding.get("sure", True) and all(VENDOR.search(p["file"]) for p in places):
         return "vendor"
     if kind == "secret-file":

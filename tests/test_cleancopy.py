@@ -195,8 +195,9 @@ class Copy(test_checker.Case):
         slow = Path(self.tmp.name) / "slow"
         slow.write_text(f'#!/bin/sh\n[ -e "{self.tmp.name}/second" ] && sleep 3\n[ -z "$(ls -d {self.tmp.name}/.agent-safe-copy-* 2>/dev/null)" ] || touch "{self.tmp.name}/second"\nexec {test_checker.SCANNER} "$@"\n')
         slow.chmod(0o755)
+        tool = test_checker.tool_copy(Path(self.tmp.name) / "tool", slow)
         for sig in (signal.SIGTERM, signal.SIGHUP):
-            run = subprocess.Popen([str(test_checker.ROOT / "agent-safe"), "clean-copy", str(self.repo), "--out", str(self.out)], env={**self.env, "AGENT_SAFE_SCANNER": str(slow)},
+            run = subprocess.Popen([str(tool), "clean-copy", str(self.repo), "--out", str(self.out)], env={**self.env, "AGENT_SAFE_SCANNER": str(slow)},
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             for _ in range(300):
                 if (Path(self.tmp.name) / "second").exists():

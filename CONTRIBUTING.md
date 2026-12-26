@@ -21,7 +21,8 @@ git switch -c my-change
 1. Write a test that fails. Then make the change.
 2. Run all tests.
 3. Write one line in [CHANGELOG.md](CHANGELOG.md).
-4. Open a pull request. One other person reads it.
+4. Run `tools/checksums.sh`. It writes the new list of hashes of the tool.
+5. Open a pull request. One other person reads it.
 
 To test on macOS: GitHub, Actions, test, Run workflow.
 
@@ -34,6 +35,8 @@ To test on macOS: GitHub, Actions, test, Run workflow.
 ```sh
 python3 tools/practice-project.py exam tools/exam_shop.py
 python3 tools/practice-project.py exam tools/exam_logistics.py
+python3 tools/practice-project.py exam tools/exam_clinic.py
+python3 tools/practice-project.py exam tools/exam_school.py
 ```
 
 This tool finds "secrets" in its own tests and tools. They are examples and templates.
@@ -42,5 +45,5 @@ This tool finds "secrets" in its own tests and tools. They are examples and temp
 
 1. Change `VERSION`, and write the changes in `CHANGELOG.md`.
 2. Run all tests on Linux and macOS.
-3. Merge, then make a tag: `git tag -a v0.9.0 -m v0.9.0`.
+3. Merge, then make a signed tag: `git tag -s v0.10.0 -m v0.10.0`. Git must know your signing key.
 4. Tell the teams. The pull request check of a project uses a fixed commit, so each team changes it on purpose.

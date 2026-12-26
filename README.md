@@ -27,6 +27,12 @@ The last lines must all say `ok`. To examine the setup again, run `agent-safe do
 
 ## How you use it
 
+Type `agent-safe`. A menu opens. Select the work, and give the folder:
+
+![The menu](docs/menu.png)
+
+If you know the commands, you do not need the menu. It starts the same commands.
+
 ```mermaid
 flowchart TD
     P([Your project]) --> R["<b>1. Check it</b><br/>agent-safe report PROJECT"]
@@ -49,6 +55,10 @@ flowchart TD
     class F stop
     class L,N,D wait
 ```
+
+You see the work while it runs. Each number is a real count, and no name or key is on the screen:
+
+![The live view](docs/live.png)
 
 | Step | Do this |
 |---|---|
@@ -80,6 +90,8 @@ agent-safe clean-copy ~/practice-shop    # makes ~/practice-shop-clean
 
 ## The four answers
 
+![A robot waits at a gate. The gate shows the answer](docs/answers.png)
+
 | Answer | Meaning |
 |---|---|
 | **YES, in the agent room** | No open problem. Run the agent in a sandbox, because no tool finds each secret |
@@ -90,12 +102,14 @@ agent-safe clean-copy ~/practice-shop    # makes ~/practice-shop-clean
 ## What it promises
 
 - It only **reads** your project.
-- It sends **nothing** out. The check needs no network.
+- It sends **nothing** out. On Linux, the system closes the network for the tool before the check, and the screen shows it.
 - It never shows a full secret. A long key looks like `as...sf`. A password is `[hidden]`.
+
+- It examines **itself**: the scanner and the files of the tool must have the correct SHA-256. Read [Security](SECURITY.md).
 
 ## What it does not promise
 
-**It does not find each secret.** In our last blind test, it found 43 of 50 fake secrets. Read [Limits](docs/LIMITS.md) before you trust a "YES".
+**It does not find each secret.** In our last blind test, it found 40 of 50 fake secrets. Read [Limits](docs/LIMITS.md) before you trust a "YES".
 
 ## Documents
 

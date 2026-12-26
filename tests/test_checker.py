@@ -23,6 +23,19 @@ def token():
     return "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
 
 
+def tool_copy(folder, scanner):
+    """A copy of the tool that accepts a different scanner. The real tool accepts only the fixed one."""
+    folder = Path(folder)
+    folder.mkdir()
+    for name in ("agent-safe", "VERSION", "install.sh", "SHA256SUMS"):
+        shutil.copy(ROOT / name, folder)
+    for name in ("checker", "ci"):
+        shutil.copytree(ROOT / name, folder / name, ignore=shutil.ignore_patterns("__pycache__"))
+    code = "from checker import integrity as i; import sys; h = i.sha256(sys.argv[1]); i.PINS.write_text(i.PINS.read_text().replace(i.pinned(), h))"
+    subprocess.run([sys.executable, "-B", "-c", code, str(scanner)], cwd=folder, check=True)
+    return folder / "agent-safe"
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -136,7 +149,7 @@ class Case(unittest.TestCase):
     def test_exam_scores(self):
         """The values are random, so a score can change a little. These limits are below the lowest score that we saw."""
         import re
-        for script, least in (("practice_hotel.py", 38), ("exam_shop.py", 46), ("exam_logistics.py", 45)):
+        for script, least in (("practice_hotel.py", 38), ("exam_shop.py", 46), ("exam_logistics.py", 45), ("exam_clinic.py", 45), ("exam_school.py", 43)):
             run = subprocess.run([sys.executable, "-B", str(ROOT / "tools/practice-project.py"), "exam", str(ROOT / "tools" / script)], env=self.env, capture_output=True, text=True)
             found = re.search(r"Total: (\d+) of", run.stdout)
             self.assertTrue(found, run.stdout + run.stderr)

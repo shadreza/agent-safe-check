@@ -1,5 +1,26 @@
 #!/bin/sh
-# Start the checker. -P keeps Python from importing modules from the current folder.
-here=$(dirname "$(readlink -f "$0")")
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null || { echo "STOP: agent-safe needs Python 3.12 or newer." >&2; exit 2; }
-PYTHONPATH="$here" PYTHONDONTWRITEBYTECODE=1 exec python3 -P -m checker "$@"
+# Start the checker. Python gets only its own library and this folder:
+#   -I -S            no PYTHON* variables, no current folder, no packages of the user or the system
+#   pycache_prefix   no saved bytecode, because it can be different from the code that you read
+# Find our own folder. If this is not sure, stop: the current folder can be a hostile project.
+me=$0
+case $me in */*) ;; *) echo "STOP: start agent-safe by its name or its full path, not with \"sh agent-safe\"." >&2; exit 2 ;; esac
+n=0
+while [ -L "$me" ] && [ $n -lt 20 ]; do
+  to=$(PATH=/usr/bin:/bin readlink "$me") || exit 2
+  case $to in /*) me=$to ;; *) me=${me%/*}/$to ;; esac
+  n=$((n + 1))
+done
+here=$(CDPATH= cd -P "${me%/*}/" 2>/dev/null && pwd -P) || here=
+[ -n "$here" ] && [ -f "$here/checker/integrity.py" ] && [ -f "$here/SHA256SUMS" ] || { echo "STOP: agent-safe cannot find its own files." >&2; exit 2; }
+# Take Python from the system first. An active environment of a project can have a false "python3".
+try() { case $1 in /*) [ -x "$1" ] && "$1" -I -S -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null ;; *) return 1 ;; esac; }
+for py in /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3)"; do
+  if try "$py"; then
+    exec "$py" -I -S -B -X pycache_prefix=/dev/null/none -c 'import runpy, sys
+sys.path.append(sys.argv.pop(1))
+runpy.run_module("checker", run_name="__main__", alter_sys=True)' "$here" "$@"
+  fi
+done
+echo "STOP: agent-safe needs Python 3.12 or newer." >&2
+exit 2

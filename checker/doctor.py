@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import integrity
 from .core import Checker, home
 
 VERSION = (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()
@@ -36,15 +37,21 @@ def finds_a_secret():
 
 
 def main():
+    off = integrity.lock_network()  # before the scanner starts
     scanner = Path(os.environ.get("AGENT_SAFE_SCANNER") or home() / "bin/betterleaks")
-    git = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout.strip() if shutil.which("git") else ""
+    git = subprocess.run(["git", "--version"], env={**os.environ, "PATH": integrity.safe_path()}, capture_output=True, text=True).stdout.strip() if shutil.which("git") else ""
     tests = [("Python 3.12 or newer", sys.version_info >= (3, 12), "Install a newer Python."),
              ("Git", bool(git), "Install Git."),
              ("The scanner", os.access(scanner, os.X_OK), "Run ./install.sh in the agent-safe-check folder."),
              ("The command agent-safe on the PATH", bool(shutil.which("agent-safe")), "Add ~/.local/bin to your PATH.")]
+    if tests[2][1]:
+        tests.append(("The scanner has the correct SHA-256", integrity.scanner_is_correct(scanner), "Do not use it. Run ./install.sh, and find out what changed it."))
     if all(ok for _, ok, _ in tests[:3]):
         tests.append(("The checker finds a fake secret", finds_a_secret(), "Install again. If this stays, tell the owner of the tool."))
-    print(f"agent-safe {VERSION}")
+    changed = integrity.changed_files()
+    tests.append(("The files of the tool are the same as in SHA256SUMS", not changed, f"Changed: {', '.join(changed[:8])}. If you did not change them, do not use the tool. Get a new copy."))
+    print(f"agent-safe {VERSION}, commit {integrity.commit() or 'not known'}")
     for name, ok, repair in tests:
         print(f"  {'ok  ' if ok else 'FAIL'}  {name}" + ("" if ok else f". {repair}"))
+    print("  ok    The network is off during a check" if off else "  note  This system cannot close the network for one program. The tool has no part that sends data")
     return 0 if all(ok for _, ok, _ in tests) else 2
