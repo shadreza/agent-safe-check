@@ -17,7 +17,7 @@ MOST = 300_000_000  # bytes for one file, with all its parts
 PART = 50_000_000  # bytes for one part. A search needs several copies of it in memory, in each reader
 DEPTH = 4
 CLOSED = (b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07", b"\x28\xb5\x2f\xfd")  # 7z, rar, zstd: our Python cannot open them
-STREAMS = ((b"\x1f\x8b", lambda f: gzip.GzipFile(fileobj=f)), (b"BZh", bz2.BZ2File), (b"\xfd7zXZ", lzma.LZMAFile), (b"\x5d\0\0", lzma.LZMAFile))
+STREAMS = ((b"\x1f\x8b", gzip.GzipFile), (b"BZh", bz2.BZ2File), (b"\xfd7zXZ", lzma.LZMAFile), (b"\x5d\0\0", lzma.LZMAFile))
 ZLIB = (b"\x78\x01", b"\x78\x5e", b"\x78\x9c", b"\x78\xda")
 STORE_FOLDERS = {".git", ".hg", ".svn", ".bzr", ".jj", "_darcs"}
 STORE_OBJECT = re.compile(r"(?:^|/)objects/(?:[0-9a-f]{2}/[0-9a-f]{38}(?:[0-9a-f]{24})?|pack/[^/]+)$")
@@ -65,24 +65,39 @@ def hidden_part(data):
     return False
 
 
+class Behind(Closed):
+    """Different data stands behind an archive. A scanner stops before it."""
+
+
 def unpack(kind, data, limit):
-    """All streams of a bz2, xz or lzma file. Python does not say if something stands behind the last one."""
-    out, size, magic = [], 0, data[:3]
+    """All streams of a gz, bz2, xz or lzma file. Python does not say if something stands behind the last one."""
+    out, size, magic, count = [], 0, data[:3], 0
     while data:
-        one = bz2.BZ2Decompressor() if kind is bz2.BZ2File else lzma.LZMADecompressor()
+        count += 1
+        if count > 1000:
+            raise Behind  # each stream copies the rest of the file, so thousands of empty ones take minutes
+        one = bz2.BZ2Decompressor() if kind is bz2.BZ2File else zlib.decompressobj(31) if kind is gzip.GzipFile else lzma.LZMADecompressor()
         out.append(one.decompress(data, limit - size + 1))
         size += len(out[-1])
         if size > limit or not one.eof:
             raise Closed
         data = one.unused_data.lstrip(b"\0")
         if data and not data.startswith(magic):
-            raise Closed
+            raise Behind
     return b"".join(out)
 
 
 def not_read(data):
     """Does a scanner see one archive only, and a second one is hidden behind it?"""
-    return hidden_part(data) or data.startswith(tuple(m for m, _ in STREAMS)) and is_zip(data)
+    kind = next((k for magic, k in STREAMS if data.startswith(magic)), None)
+    if kind and not is_zip(data):
+        try:
+            unpack(kind, data, PART)
+        except Behind:
+            return True
+        except (Closed, *BAD):
+            pass  # too large, or not an archive
+    return hidden_part(data) or kind is not None and is_zip(data)
 
 
 def parts(data, depth=0, room=None):
@@ -103,8 +118,8 @@ def parts(data, depth=0, room=None):
         if kind:
             if is_zip(data):
                 raise Closed
-            content = unpack(kind, data, min(PART, room[0])) if kind in (bz2.BZ2File, lzma.LZMAFile) else None
-            found = [("", take(io.BytesIO(content) if content is not None else kind(io.BytesIO(data))))]
+            content = unpack(kind, data, min(PART, room[0]))
+            found = [("", take(io.BytesIO(content)))]
         elif data.startswith(b"!<arch>\n"):  # a .deb package, or a library of a compiler
             at = 8
             while at + 60 <= len(data):

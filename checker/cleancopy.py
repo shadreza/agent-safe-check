@@ -6,7 +6,7 @@ The full checker decides if the copy is clean.
 2. Take the committed files of one version. Links, submodules and files that Git does not track stay out.
    A project without Git has no version, so take its files as they are now. Folders such as node_modules stay out.
 3. Leave out the secret files. A settings file with public values only can stay.
-4. Replace each found value with a mark, such as REDACTED_TACEDRATEC. One value has the same mark in all files and in all copies,
+4. Replace each found value with a mark, such as REDACTED_TACEDRATECART. One value has the same mark in all files and in all copies,
    so an agent sees which places use the same key. The mark comes from the value and a random key on this computer. Nobody can go back from it.
    But a value that is easy to guess can be found: a person writes many guesses in the project, and the next copy marks the right one. docs/LIMITS.md says it. Check each file that changed, and repeat this until nothing is found.
    A file with the same name and the same bytes as in step 1, and without a finding, is not read again here.
@@ -126,14 +126,24 @@ def common(value):
     return len(value) < 8 and (value.isalpha() or len(value) < 5)
 
 
+CODED = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+def with_decoded(values):
+    """Also the plain form of each value that has signs such as %40."""
+    return values | {d for v in values if CODED.search(v) and len(d := urllib.parse.unquote(v, errors="surrogateescape")) >= 5 and "\0" not in d}
+
+
 def mark_of(key, value):
-    """REDACTED_ and 10 letters. The same value always has the same mark.
+    """REDACTED_ and 13 letters. The same value always has the same mark.
     A value of 32 characters or more has a mark of 32 characters, because many programs stop if a key for encryption is shorter."""
+    if CODED.search(value):
+        value = urllib.parse.unquote(value, errors="surrogateescape")  # a%40b in an address and a@b in a different file are one password
     n, out = int.from_bytes(hmac.new(key, b"mark\0" + value.encode("utf-8", "surrogatepass"), hashlib.sha256).digest()), ""
-    for _ in range(22 if len(value) >= 32 else 10):
+    for _ in range(22 if len(value) >= 32 else 13):
         n, at = divmod(n, len(LETTERS))
         out += LETTERS[at]
-    out = out[:10] + (f"_{out[10:]}" if out[10:] else "")
+    out = f"{out[:10]}_{out[10:]}" if len(out) > 13 else out
     return f"{BLANK}_{out}"
 
 
@@ -161,6 +171,8 @@ def settings_form(data, key):
             continue
         good = m and not any(judge.random_text(w, 12) or judge.invented(w) for w in re.split(r"[^A-Za-z0-9]+", m.group(2)))
         value = re.sub(r"\s+#\s.*$", "", m.group(3)).strip().strip("\"'") if good else line.strip()
+        if not value:
+            good, value = None, line.strip()  # a password with "=" at its end
         if good and (address := address_form(value, key)):
             lines[n] = m.group(1).replace("\r", "") + address[0] + ("\r" if line.endswith("\r") else "")
             marks.setdefault(address[1], f"the password in {m.group(2)}")
@@ -177,7 +189,7 @@ def address_form(value, key):
     if not parts or judge.is_placeholder(parts[2]):
         return None
     start, user, password, rest = parts
-    password = urllib.parse.unquote(password)
+    password = urllib.parse.unquote(password, errors="surrogateescape")
     if len(password) >= 4 and password.lower() in f"{user} {rest}".lower():
         return None  # the user or the database has the password as its name
     mark = mark_of(key, password)  # the same mark as in DB_PASSWORD
@@ -198,8 +210,12 @@ def public_line(line):
     if not m or judge.check_settings(line) or COMMENT_BEHIND.search(m.group(3)):
         return False
     value = m.group(3).strip().strip("\"'")
-    if not value and re.fullmatch(r"[a-z]+\d+", m.group(2)):
+    if not value and not re.fullmatch(r"[A-Z][A-Z0-9_]*|[a-z][a-z_.-]*", m.group(2)):
         return False  # a password alone on a line, with a "=" at its end
+    if re.search(r"://[^/]*@", value) and not (judge.address_parts(value) and judge.MARK.fullmatch(judge.address_parts(value)[2])):
+        return False  # a name before the @ can be a password
+    if ":" in value and re.search(r"login|user|admin|auth|account", m.group(2), re.I):
+        return False
     return not re.search(r"\$\{[^}]*[:=?+-]", value) and not re.search(r":(?!//|\d{1,5}(?:/|$))", value)
 
 
@@ -600,11 +616,15 @@ def remove(root, names):
             folder.rmdir()
 
 
+GIT_NAME = re.compile(r"(?i)^(?:\.git|git~\d+)[. ]*(?::.*)?$|(?:^|\\)(?:\.git|git~\d+)[. ]*(?:\\|:|$)")
+UNSEEN = re.compile("[" + rules.INVISIBLE + "]")
+
+
 def chosen(folders):
     """The paths that a person leaves out, in the form of the names in the project."""
     out = []
     for text in folders:
-        path = Path(text.strip())
+        path = Path(text)
         if not text.strip() or path.is_absolute() or ".." in path.parts or not path.parts:
             raise Incomplete("Write each folder to leave out as a path in the project, such as app/tmp.")
         out.append(path.as_posix())
@@ -635,7 +655,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
     if source.run(point)["verdict"] == "incomplete":
         raise Incomplete(f"The check of the project did not run fully. Run agent-safe check --at {point}, and read the reason.")
     work.doing("Collect the values that must go out, and look for them in the names of all files")
-    values = open_values(source)
+    values = with_decoded(open_values(source))
     skipped, not_copied = 0, []
     if not has_git:
         commit = ""
@@ -672,7 +692,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
         """The open values that are new. A name in the code is not one of them."""
         certain = {v for fid, v in checker.value_of.items() if v in stay and checker.found.get(checker.listed.get(fid, fid), {}).get("sure")}
         stay.difference_update(certain)  # a later check knows more
-        new = open_values(checker) - values - stay - narrow
+        new = with_decoded(open_values(checker)) - values - stay - narrow
         names, some = program_names(root, checker, new, work)
         stay.update(names)
         narrow.update(some)
@@ -699,7 +719,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
         root = hidden / "copy"
         root.mkdir(mode=0o700)
         left_out, dirty, large, history, opaque, settings = [], [], [], [], [], []
-        kinds = {}  # {mark: what it is}, for the guide
+        kinds, drop_names = {}, []  # kinds: {mark: what it is}, for the guide
         work.stage("2. Write the copy")
         work.step("copy-files", len(listing), "files")
         if has_git:
@@ -714,6 +734,11 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
             work.tick()
             mode, name = (row[0], row[2]) if has_git else ("", row[1])
             parts = name.split("/")
+            if any(GIT_NAME.search(UNSEEN.sub("", p)) for p in parts) and ".git" not in [p.lower() for p in parts]:
+                drop_names.append(name)  # Git refuses a name that some systems read as ".git"
+                if not leave_out:
+                    raise Incomplete(f"Git cannot save a file with this name: {shown(name)}. Use --leave-out.")
+                continue
             if ".." in parts or ".git" in [p.lower() for p in parts] or name.startswith("/"):
                 raise Incomplete("The project has a file with a dangerous name.")
             if not has_git:
@@ -738,6 +763,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
             path.chmod(0o700 if mode == "100755" else 0o600)
+        dirty.extend(drop_names)
         blanked = {}
 
         def wipe(checker, new=None, again=()):

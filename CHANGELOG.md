@@ -17,6 +17,11 @@
 
 - Important: a second secret in the user, host, path or query of a database address in `.env` stayed in a clean copy, and with a false mark `check` accepted it. Now only simple parts stay.
 - Important: a value that only the last check found could stay in a zip file.
+- Important: a password with a sign such as `%40` in an address stayed in its plain form in other files. Now both forms have one mark.
+- Important, `bring-back`: letters that nobody can see were "good to go back", and `--show` did not show them.
+- `bring-back`: each new file needs a person now. A file that the owner saves during the work stays, and the work stops.
+- `check` and `report` say it if a different type of archive stands behind a gz, bz2 or xz file. Thousands of empty streams do not stop the tool.
+- A short mark has 13 letters, so two values do not get the same mark. A name such as `git~1` does not stop a copy. A page `AGENT-SAFE.md` of the project is read as an order for an AI tool.
 - Important: the strict rule for `.env` ran only if the check knew a secret in the file. Now it always runs. Names such as `DB_SENHA`, `WIFI_PSK` and `MNEMONIC` count as secret.
 
 ## 0.17.0, 2026-12-27

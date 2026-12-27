@@ -39,7 +39,7 @@ def tool_copy(folder, scanner):
 
 def plain_marks(text):
     """Each mark of a clean copy as REDACTED."""
-    return re.sub(r"REDACTED_[REDACT]{10}(?:_[REDACT]{12})?", "REDACTED", text)
+    return re.sub(r"REDACTED_(?:[REDACT]{13}|[REDACT]{10}(?:_[REDACT]{12})?)", "REDACTED", text)
 
 
 class Case(unittest.TestCase):

@@ -57,7 +57,7 @@ notasecret local localhost dev development string null none true false undefined
 PLACEHOLDER = re.compile(
     r"^(?:[\W_]{0,7}|pk_(?:live|test)_\w+|\$\w+|\$\{[^{}]*\}?|\$?\{\{.*|\$\(.*|\$\{\w+:.*|\{[\w.\[\]$ ]*\}|%\w+%|%(?:\(\w+\)|\{\w+\})?[sd]?|<{1,3}[^<>]*>{1,3}|\[[a-z .\-]*\]|#\{.*|@\w+@|:[a-z_]+"
     r"|(?:your|my|the|insert|enter|put|replace|change|add|set|use|example|sample|dummy|fake)(?:[-_ ][a-z]{1,20}){0,6}?[-_ ]?[a-z]{0,10}?(?:key|token|secret|pass|passwd|password|here|value|username|credentials?)(?:[-_ ][a-z]{1,20}){0,6}"
-    r"|(?:change|replace)[-_ ]?(?:me|this|it)(?:[-_ ]?(?:please|now|later|in|prod|production))*!?|[a-z_-]+[-_]here|placeholder|todo|tbd|redacted(?:_[REDACT]{10}(?:_[REDACT]{12})?)?"
+    r"|(?:change|replace)[-_ ]?(?:me|this|it)(?:[-_ ]?(?:please|now|later|in|prod|production))*!?|[a-z_-]+[-_]here|placeholder|todo|tbd|redacted(?:_(?:[REDACT]{13}|[REDACT]{10}(?:_[REDACT]{12})?))?"
     r"|[\w-]{0,14}?[x*.•●…]{3,}|(?:process\.env|os\.environ|getenv|import\.meta|secrets\.|vault:|ssm:|arn:|env\(|var\.|local\.|data\.|module\.|op://)\S*)$", re.I)
 HASHES = re.compile(r"^\$(?:2[abxy]?|5|6|1|argon2\w*|scrypt|pbkdf2\w*|apr1|y|P|S)\$|^(?:pbkdf2|bcrypt|argon2|scrypt|sha\d*|md5|crypt)[:$({]|^\{(?:SSHA|SHA|MD5|CRYPT|bcrypt|noop)", re.I)
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -740,10 +740,10 @@ ORDER = {"weak": 0, "possible": 1, "sure": 2}
 
 def is_template(value):
     """The full value is a place for a value: ${NAME}, <name>, <<name>>, {name}, %s or REDACTED, also with the code of a clean copy."""
-    return bool(re.fullmatch(r"\$\w+|\$?\{{1,2}[\w.\[\]()'\"$ -]*\}{1,2}|\$\([^()]*\)|<{1,3}[\w .:-]+>{1,3}|%s|%\(\w+\)s|«[^«»]+»|⟦[^⟦⟧]+⟧|REDACTED(?:_[REDACT]{10}(?:_[REDACT]{12})?)?", value))
+    return bool(re.fullmatch(r"\$\w+|\$?\{{1,2}[\w.\[\]()'\"$ -]*\}{1,2}|\$\([^()]*\)|<{1,3}[\w .:-]+>{1,3}|%s|%\(\w+\)s|«[^«»]+»|⟦[^⟦⟧]+⟧|REDACTED(?:_(?:[REDACT]{13}|[REDACT]{10}(?:_[REDACT]{12})?))?", value))
 
 
-MARK = re.compile(r"REDACTED_[REDACT]{10}(?:_[REDACT]{12})?")  # what a clean copy has in the place of a value
+MARK = re.compile(r"REDACTED_(?:[REDACT]{13}|[REDACT]{10}(?:_[REDACT]{12})?)")  # what a clean copy has in the place of a value
 
 
 def human_text(value):

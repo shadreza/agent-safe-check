@@ -78,7 +78,7 @@ class Back(test_checker.Case):
         self.assertNotEqual(a, b)  # without the key of this computer, nobody can test a guess
         for n in range(300):
             mark = cleancopy.mark_of(os.urandom(32), human())
-            self.assertRegex(mark, r"^REDACTED_[REDACT]{10}$")
+            self.assertRegex(mark, r"^REDACTED_[REDACT]{13}$")
             self.assertLess(-sum(c / len(mark) * math.log2(c / len(mark)) for c in Counter(mark).values()), 3)  # it does not look like a random key
             self.assertTrue(judge.is_placeholder(mark))
 
@@ -95,7 +95,7 @@ class Back(test_checker.Case):
     def test_settings_file_keeps_its_names(self):
         self.make()
         text = (self.out / ".env").read_bytes().decode()
-        self.assertRegex(text, r"^DB_HOST=db1\nDB_PASSWORD=REDACTED_\w{10}\n# API_KEY=REDACTED_\w{10,23}\r\nDEBUG=true\n\n# REDACTED_\w{10}\n$")
+        self.assertRegex(text, r"^DB_HOST=db1\nDB_PASSWORD=REDACTED_\w{13}\n# API_KEY=REDACTED_\w{10,23}\r\nDEBUG=true\n\n# REDACTED_\w{13}\n$")
 
     def test_secret_in_the_name_of_a_setting(self):
         name = key(24)
@@ -131,10 +131,10 @@ class Back(test_checker.Case):
         self.agent(".env", lambda t: t.replace("DEBUG=true", "DEBUG=false"))
         self.assertIn("Nothing was written", self.back(code=1))
         self.assertEqual({n: self.real(n) for n in before}, before)
-        self.assertIn("A person must look first: 1", self.back("--apply", code=1))  # .env
+        self.assertIn("A person must look first: 2", self.back("--apply", code=1))  # .env and the new file
         self.assertEqual(self.real("add.php"), before["add.php"].replace("$a - $b", "$a + $b") + "// more\n")
         self.assertEqual(self.real(".env"), before[".env"])
-        self.assertEqual(self.real("src/new.py"), "x = 1\n")
+        self.assertFalse((self.repo / "src/new.py").exists())
         self.assertEqual(self.real("run.py"), before["run.py"])
         keep = next(Path(self.tmp.name).glob(".repo-before-*"))
         self.assertEqual((keep / "add.php").read_text(), before["add.php"])
@@ -331,11 +331,13 @@ class Back(test_checker.Case):
     def test_only_simple_source_files_are_good(self):  # H3, H4, H5
         self.write("bin/deploy.py", "x = 1\n")
         (self.repo / "bin/deploy.py").chmod(0o755)
-        self.make()
         good = ("src/a.php", "web/a.js", "docs/a.md", "日本/ページ.html", "src/Model/Table/UsersTable.php")
         person = (".devcontainer.json", ".user.ini", ".htaccess", ".pnp.cjs", "usercustomize.py", ".env.local", "lefthook-local.yml", "tasks.py", "vite.config.mts", "composer.lock", "prompts/a.md", "AGENT.md", "claude.md", "Package.json",
                   "a.php ", "x.sh", "data.json", ".github /x.js", "conftest.py", "config/bootstrap.php", "a\u200b.py", "words.txt")
-        for n in (*good, *person):
+        for n in good:
+            self.write(n, "old\n")
+        self.make()
+        for n in (*good, *person, "src/new.php", "extconf.rb", "QWEN.md", "main_test.go", "AGENT-SAFE-2.md"):
             self.agent(n, "x\n")
         self.agent("start.py", "#!/usr/bin/python\n")
         self.agent("hidden.js", "x = 1 // ok\r evil()\n")
@@ -349,15 +351,16 @@ class Back(test_checker.Case):
         self.assertEqual({n for n, i in items.items() if i["problem"]}, {f"docs/x/{n}" for n in ("HEAD", "config", "objects/k", "refs/k", "a.php")})
 
     def test_apply_writes_only_what_the_list_showed(self):  # H9
+        self.write("src/a.py", "x = 1\n")
         self.make()
         self.agent("src/a.py", "x = 2\n")
         tool = lambda *a: self.tool("bring-back", str(self.repo), *a)  # noqa: E731
         self.assertIn("this list is new", tool("--apply").stdout)
-        self.assertFalse((self.repo / "src").exists())
+        self.assertEqual(self.real("src/a.py"), "x = 1\n")
         tool("--show")
         self.agent("src/a.py", "import evil\n")
         self.assertEqual(tool("--apply").returncode, 1)
-        self.assertFalse((self.repo / "src").exists())
+        self.assertEqual(self.real("src/a.py"), "x = 1\n")
         self.assertEqual(tool("--apply").returncode, 0)
         self.assertEqual(self.real("src/a.py"), "import evil\n")
 
@@ -376,14 +379,39 @@ class Back(test_checker.Case):
             items = self.items()
             real = bringback.write
 
-            def broken(project, name, data, mode, made):
+            def broken(project, name, data, mode, made, *expect):
                 if name == "run.py" and b"x = 1" in data:
                     raise OSError("full")
-                return real(project, name, data, mode, made)
+                return real(project, name, data, mode, made, *expect)
             with mock.patch.object(bringback, "write", broken), self.assertRaisesRegex(core.Incomplete, "All files are as before.*before-"):
                 bringback.apply(self.repo, items)
         self.assertEqual(self.content(self.repo), before)
         self.assertFalse((self.repo / "new").exists())
+
+    def test_owner_saves_during_the_work(self):  # run 15, H8
+        self.write("a.py", "a = 1\n")
+        self.write("z.py", "z = 1\n")
+        self.make()
+        self.agent("a.py", "a = 2\n")
+        self.agent("z.py", "z = 2\n")
+        with mock.patch.dict(os.environ, self.env):
+            items = self.items()
+            real = bringback.write
+
+            def write(project, name, *rest):
+                real(project, name, *rest)
+                if name == "a.py" and self.real("z.py") == "z = 1\n":
+                    self.write("z.py", "z = 'the owner'\n")
+            with mock.patch.object(bringback, "write", write), self.assertRaises(core.Incomplete):
+                bringback.apply(self.repo, items)
+        self.assertEqual((self.real("a.py"), self.real("z.py")), ("a = 1\n", "z = 'the owner'\n"))
+
+    def test_letters_that_nobody_can_see(self):  # run 15, H5
+        for c in "\u3164\uffa0\u115f\u1160\u2800\u034f\ufe0f\U000e0100\u180b\u17b4\u200b":
+            self.assertTrue(bringback.reasons("src/a.js", b"x\n", f"let {c} = 1\n".encode(), False), hex(ord(c)))
+            self.assertTrue(bringback.reasons(f"src/{c}.js", b"x\n", b"y\n", False), hex(ord(c)))
+            self.assertIn(f"<{ord(c):04x}>", bringback.visible(f"let {c}"))
+        self.assertEqual(bringback.reasons("日本/ページ.js", b"x\n", "// 日本語 é\n".encode(), False), [])
 
     def test_file_in_the_place_of_a_folder(self):  # H12
         self.write("m", "x\n")

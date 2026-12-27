@@ -39,9 +39,17 @@ SIMPLE = {"php", "ctp", "twig", "py", "js", "mjs", "cjs", "jsx", "ts", "tsx", "v
 CONFIG_WORD = re.compile(r"(?i)(?:^|[._-])(?:config|conf|rc|setup|settings|hooks?|tasks?|plugins?|autoload|bootstrap|conftest|sitecustomize|usercustomize|gulpfile|gruntfile|webpack|rollup|vite|babel|jest|karma|noxfile|fabfile|dodo|build|install)(?:[._-]|$)")
 
 
+UNSEEN = re.compile("[\u2800" + rules.INVISIBLE + "]")
+
+
+def can_see(c):
+    """Python says that some letters are printable, but the screen shows nothing."""
+    return c.isprintable() and not UNSEEN.match(c)
+
+
 def visible(text):
     """Each sign that a person cannot see has a form that they can see."""
-    return "".join(c if c.isprintable() else "→" if c == "\t" else chr(0x2400 + ord(c)) if ord(c) < 32 else f"<{ord(c):04x}>" for c in text)
+    return "".join(c if can_see(c) else "→" if c == "\t" else chr(0x2400 + ord(c)) if ord(c) < 32 else f"<{ord(c):04x}>" for c in text)
 
 
 def merge(base, now, real):
@@ -211,10 +219,12 @@ def reasons(name, old, new, starts):
     parts, out = name.split("/"), []
     last = parts[-1]
     ending = last.rsplit(".", 1)[-1] if "." in last else ""
-    if ending not in SIMPLE or any(p.startswith(".") for p in parts) or not all(c.isalnum() or c in "._-/ ()+@[]" for c in name) or name != name.strip():
+    if ending not in SIMPLE or any(p.startswith(".") for p in parts) or not all(c.isalnum() and can_see(c) or c in "._-/ ()+@[]" for c in name) or name != name.strip():
         out.append("its type or name is not a simple source file")
     elif rules.is_watched(name) or rules.is_watched(name.lower()) or rules.is_instruction(name) or rules.is_instruction(name.lower()) or CONFIG_WORD.search(last):
         out.append("a program or an AI tool can read it at its start")
+    if old is None and new is not None and not out:
+        out.append("it is a new file. A program can start or read it because of its name")
     if starts or new is not None and new.startswith(b"#!"):
         out.append("it can start as a program")
     if new is not None:
@@ -223,7 +233,7 @@ def reasons(name, old, new, starts):
             out.append("it is not text")
         else:
             before = set((as_text(old) or "").split("\n")) if old is not None else set()
-            if any(not c.isprintable() and c != "\t" for line in text.split("\n") if line not in before for c in line.removesuffix("\r")):
+            if any(not can_see(c) and c != "\t" for line in text.split("\n") if line not in before for c in line.removesuffix("\r")):
                 out.append("it has signs that a person cannot see")
             if not out and any(level == "block" for _, level, _ in rules.content_findings(name, text, True)):
                 out.append("it has an order for an AI tool, or a setting that starts a program")
@@ -349,7 +359,7 @@ def difference(item):
 
 
 # ---- write ------------------------------------------------------------------------------
-def write(project, name, data, mode, made):
+def write(project, name, data, mode, made, *expect):
     *folders, last = name.split("/")
     at = open_folder(project, folders, make=made)
     try:
@@ -358,6 +368,8 @@ def write(project, name, data, mode, made):
             with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=at), "wb") as f:
                 f.write(data)
                 os.fchmod(f.fileno(), mode)
+            if expect and (now := read(project, name)) != expect[0] and (now[0] if now else None) != expect[0]:
+                raise Incomplete("a file changed during the work")  # the owner saved it a moment ago
             os.rename(temp, last, src_dir_fd=at, dst_dir_fd=at)
         except BaseException:
             try:
@@ -404,13 +416,15 @@ def apply(project, items):
             if item["what"] == "deleted":
                 unlink(project, item["name"])
             else:
-                write(project, item["name"], item["data"], modes.get(item["name"], 0o644), made)
+                write(project, item["name"], item["data"], modes.get(item["name"], 0o644), made, item["before"])
     except BaseException as err:
         bad = []
         for item in reversed(done):
             try:
+                now = read(project, item["name"])
                 if item["before"] is not None:
-                    write(project, item["name"], item["before"], modes[item["name"]], [])
+                    if (now[0] if now else None) == (None if item["what"] == "deleted" else item["data"]):
+                        write(project, item["name"], item["before"], modes[item["name"]], [])
                 elif (now := read(project, item["name"])) and now[0] == item["data"]:
                     unlink(project, item["name"])
             except (OSError, Incomplete):

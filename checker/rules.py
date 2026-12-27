@@ -134,7 +134,7 @@ def starts_like_binary(data):
 
 # Files that an AI agent reads as instructions, without a question.
 PLAIN_NAMES = ("readme", "contributing", "license", "licence", "copying", "authors", "changelog", "changes", "news", "notice", "todo", "install", "security", "notes", "codeowners", "version")
-INSTRUCTION_NAMES = ("claude*.md", "agents.md", "agent.md", "gemini.md", ".cursorrules", ".windsurfrules", ".clinerules", ".roorules", "copilot-instructions.md",
+INSTRUCTION_NAMES = ("agent-safe*.md", "claude*.md", "agents.md", "agent.md", "gemini.md", ".cursorrules", ".windsurfrules", ".clinerules", ".roorules", "copilot-instructions.md",
                      "skill.md", ".goosehints", "*.mdc")
 INSTRUCTION_DIRS = (".claude", ".cursor", ".codex", ".gemini", ".windsurf", ".clinerules", ".roo", ".kiro", ".amazonq", ".agents", "prompts", "instructions", "chatmodes")
 TURN = re.compile("[\u202a-\u202e\u2066-\u2069]")  # the text on the screen has a different order than the code

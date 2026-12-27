@@ -105,7 +105,7 @@ Before version 0.12.1, step 3 read all files in each round. A file is left out o
 
 | In your project | In the copy |
 |---|---|
-| A found secret in a file | A mark, such as `REDACTED_TACEDRATEC`. The same value has the same mark everywhere |
+| A found secret in a file | A mark, such as `REDACTED_TACEDRATECART`. The same value has the same mark everywhere |
 | `.env` and similar files | All names stay. Each value that is not public is a mark |
 | Key files, such as `.pem` and `.p12` | Not there. `AGENT-SAFE.md` names them |
 | Old Git history | Not there |
