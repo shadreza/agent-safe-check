@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import bringback, cleancopy, doctor, fixpage, flow, integrity, live, menu, readers, report
+from . import bringback, cleancopy, doctor, fixpage, flow, integrity, live, menu, moveout, readers, report
 from .core import HOOK, Checker, Incomplete, clean
 
 EXIT = {"clean": 0, "blocked": 1, "incomplete": 2}
@@ -23,6 +23,8 @@ HELP = """which command do I need?
   You cannot repair everything today           agent-safe clean-copy PROJECT
   A finding is wrong, or its key is cancelled  agent-safe decide PROJECT ID ...
   An agent worked in a clean copy              agent-safe bring-back PROJECT
+  The secrets must leave the code              agent-safe move-out PROJECT
+  Start a program with the moved secrets       agent-safe run PROJECT -- COMMAND
   Stop new secrets before each commit          agent-safe install-hook PROJECT
   Something does not work                      agent-safe doctor
 
@@ -55,7 +57,7 @@ def begin(a, big=True, logo=True):
         screen.past = flow.times(Checker(a.project), a.cmd == "clean-copy")
     except Incomplete:
         pass  # the check says what is wrong
-    screen.name = {"bring-back": "BRING THE WORK BACK", "clean-copy": "MAKE A CLEAN COPY", "report": "CHECK THE PROJECT"}.get(a.cmd, "agent-safe")
+    screen.name = {"move-out": "MOVE THE SECRETS OUT", "bring-back": "BRING THE WORK BACK", "clean-copy": "MAKE A CLEAN COPY", "report": "CHECK THE PROJECT"}.get(a.cmd, "agent-safe")
     changed = integrity.changed_files()
     facts = [(True, "Reads only", "It does not change your project, and it starts no program of it"),
              (True, "Network off", "The system closed it for this program and the scanner") if off else
@@ -196,6 +198,57 @@ def copy(a, work):
     return 0
 
 
+def move(a, work):
+    """Show how the secrets can leave the code. With --apply, do it. The values go to the vault, outside of the project."""
+    checker = Checker(a.project, work=work)
+    if a.undo:
+        files, stay = moveout.undo(checker)
+        work.close()
+        print(f"Back as before: {len(files)} files." + "".join(f"\n    {checker.safe_name(n)}" for n in files))
+        if stay:
+            print(f"Not changed: {len(stay)} files, because they changed after the move, or their old form is not there:" + "".join(f"\n    {checker.safe_name(n)}" for n in stay))
+        print("The values are still in the vault.")
+        return 1 if stay else 0
+    data = flow.load(checker)
+    items, wanted, person, packages = moveout.plan(checker, moveout.values(moveout.folder(checker)), a.possible)
+    checker.values |= set(wanted.values())
+    checker.prepare_hiding()
+    name_ = lambda n: checker.hide(clean(n))  # noqa: E731
+    now = moveout.fingerprint(items)
+    late = a.apply and data.get("move") != now
+    checker._save(flow.FILE, {**flow.load(checker), "move": now})
+    place = moveout.apply(checker, items, wanted) if a.apply and not late and items else None
+    work.close()
+    print(f"{'Moved' if place else 'Can move'} out of the code: {sum(i['count'] for i in items):,} lines in {len(items):,} files, with {len(wanted):,} variables")
+    for i in items:
+        print(f"    {name_(i['name'])} ({i['count']})")
+    if wanted:
+        print("  Variables: " + ", ".join(sorted(wanted)))
+    if person:
+        print(f"\n  A person must change these places: {len(person):,}")
+        by = {}
+        for file, line, why in person:
+            by.setdefault(why, []).append(name_(file) + (f":{line}" if line else ""))
+        for why, rows in sorted(by.items(), key=lambda x: -len(x[1])):
+            print(f"  - {why[0].upper() + why[1:]}:" + "".join(f"\n      {r}" for r in (rows if a.all else rows[:8])) + (f"\n      and {len(rows) - 8:,} more. See all: --all" if len(rows) > 8 and not a.all else ""))
+    if packages:
+        print(f"\n  Not changed: {packages:,} places in packages (code of other people). An update of the package deletes a change there.")
+    if place:
+        print(f"""
+The values are in the vault, outside of the project. Only your user can read it: {place}
+Start your program with them:  agent-safe run PROJECT -- COMMAND
+Go back:                       agent-safe move-out PROJECT --undo
+
+- Test the program now. Then look at the changes, and commit them.
+- THE OLD SECRETS STILL WORK, and they can be in the Git history. Make new ones at the provider, and put them in the vault.
+- An agent that runs as your user can read the vault. Use a sandbox, or give the vault to a different user: sudo tools/lock-vault.sh""")
+    elif items:
+        print(("\nThe project or the plan changed after the last list, so nothing was written. " if late else "\nNothing was written. ") + "Read the list. Then: agent-safe move-out PROJECT --apply" + (" --possible" if a.possible else ""))
+    else:
+        print("\nThere is nothing that this tool can move.")
+    return 1 if person or not place and items else 0
+
+
 def back(a, work):
     """Show what the agent did in a clean copy. With --apply, write it in the project."""
     checker = Checker(a.project, work=work)
@@ -287,6 +340,15 @@ def main():
     b.add_argument("--show", action="store_true", help="show each change")
     b.add_argument("--apply", action="store_true", help="write the good files in the project. The old ones go to a folder beside it")
     b.add_argument("--all", action="store_true", help="with --apply: also the files that a person must look at first")
+    v = sub.add_parser("move-out", help="move the secrets out of the code: each one becomes an environment variable, and its value goes to a vault outside of the project. Without --apply, it only shows the plan")
+    v.add_argument("project")
+    v.add_argument("--apply", action="store_true", help="write the changes that the last list showed")
+    v.add_argument("--undo", action="store_true", help="put the files of the last move back as they were")
+    v.add_argument("--possible", action="store_true", help="also the texts that only look like a secret")
+    v.add_argument("--all", action="store_true", help="show each place that a person must change")
+    u = sub.add_parser("run", help="start a program with the values of the vault: agent-safe run PROJECT -- COMMAND")
+    u.add_argument("project")
+    u.add_argument("command", nargs=argparse.REMAINDER)
     m = sub.add_parser("times", help="how long did each part of the last check and copy take? Numbers only, no names")
     m.add_argument("project")
     s = sub.add_parser("snapshot", help="record the run-later files before an agent starts")
@@ -328,12 +390,19 @@ def main():
         if a.cmd == "times":
             print("\n".join(flow.show_times(Checker(a.project))))
             return 0
-        if a.cmd in ("clean-copy", "check", "report", "bring-back"):
-            work = begin(a, big=a.cmd != "bring-back" and (a.cmd != "check" or a.at in ("join", "night")), logo=not getattr(a, "quiet_next", False))  # the menu showed the logo before
+        if a.cmd == "run":
+            command = a.command[1:] if a.command[:1] == ["--"] else a.command
+            if not command:
+                raise Incomplete("Write the program behind --, for example: agent-safe run PROJECT -- npm start")
+            moveout.run(Checker(a.project), command)
+        if a.cmd in ("clean-copy", "check", "report", "bring-back", "move-out"):
+            work = begin(a, big=a.cmd not in ("bring-back", "move-out") and (a.cmd != "check" or a.at in ("join", "night")), logo=not getattr(a, "quiet_next", False))  # the menu showed the logo before
         if a.cmd == "clean-copy":
             return copy(a, work)
         if a.cmd == "bring-back":
             return back(a, work)
+        if a.cmd == "move-out":
+            return move(a, work)
         checker = Checker(a.project, getattr(a, "name", None), work=work)
         if a.cmd == "fix":
             return fixpage.main(checker, a.page, not a.no_browser, a.port)

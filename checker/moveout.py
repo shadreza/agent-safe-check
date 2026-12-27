@@ -1,0 +1,525 @@
+"""Move the secrets out of the project, so that the code reads each one from an environment variable.
+
+1. A check of the files finds the values. Only certain secrets are moved.
+2. In code, a text in quotes that is exactly the value becomes a read of a variable: getenv('NAME') in PHP, os.environ['NAME'] in Python, process.env.NAME in Node.
+3. The values go to the vault: a folder of this user, outside the project. "agent-safe run PROJECT -- COMMAND" starts a program with them.
+4. What this file cannot change safely stays as it is, and a person gets a list with the reason.
+
+The first run only shows the plan. Nothing here starts a program of the project. The old files go to the vault, so that a person can undo it.
+Moving a secret does not cancel it. The old value is also still in the Git history.
+"""
+import ast
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import tempfile
+from pathlib import Path
+
+from . import advice, bringback, cleancopy, judge, rules
+from .core import MAX_FILE, Checker, Incomplete, clean, home
+
+BROWSER_FOLDER = re.compile(r"(^|/)(webroot|public|static|assets|www|htdocs|dist|client|frontend|browser)/", re.I)
+BROWSER_CODE = re.compile(r"\b(?:document|window)\s*[.\[]|\bjQuery\b|(?<![\w$])\$\s*\(|\bfrom\s+['\"]react", re.I)
+DANGEROUS = re.compile(r"(?:LD_|DYLD_|PYTHON|NODE_|NPM_|PHP_|PHPRC|GIT_|BASH|PERL|RUBY|JAVA_TOOL|_JAVA|GCONV|MALLOC|SSH_|SUDO|DOCKER_|COMPOSE_|AGENT_SAFE)|(?:PATH|HOME|USER|SHELL|IFS|ENV|TERM|LANG|TMPDIR|EDITOR|PAGER|BROWSER|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|CDPATH|PS4)$")
+TELLING = re.compile(judge.PASSWORD_WORD + "|" + judge.KEY_WORD + "|" + judge.ACCESS_WORD + "|pass|pwd|token|secret|key|salt|webhook|dsn", re.I)
+COMPOSE = re.compile(r"(^|/)(?:docker-)?compose[\w.-]*\.ya?ml$", re.I)
+SAMPLE = re.compile(r"\.(?:example|sample|dist|template|tpl)$", re.I)
+
+
+# ---- the texts in quotes of a language: [(start, end, value, why not)] -----------------
+def php_texts(text):
+    """The texts in quotes of a PHP file. A property, a constant or a default of a parameter cannot call a function, so a person must change it."""
+    out, i, size = [], 0, len(text)
+    blocks, pending = [], "block"  # what each { opened
+    parens, params, first, before = 0, [], "", ""
+    open_tag = re.compile(r"<\?(?:php\b|=)", re.I)
+    word = re.compile(r"[A-Za-z_\x80-\U0010ffff][\w\x80-\U0010ffff]*")
+    here = re.compile(r"<<<[ \t]*(['\"]?)([A-Za-z_]\w*)\1\r?\n")
+    m = open_tag.search(text)
+    i = m.end() if m else size
+    waits = False  # the word "function" waits for its (
+    attribute = 0
+    while i < size:
+        c = text[i]
+        if c.isspace():
+            i += 1
+            continue
+        if text.startswith("?>", i):
+            m = open_tag.search(text, i)
+            i, first, before = (m.end() if m else size), "", ""
+            continue
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = size if end < 0 else end + 2
+            continue
+        if text.startswith("//", i) or c == "#" and not text.startswith("#[", i):
+            m = re.compile(r"\n|\?>").search(text, i)
+            i = m.start() if m else size
+            continue
+        if text.startswith("#[", i):
+            attribute, i = attribute + 1, i + 2
+            continue
+        if c in "'\"`":
+            end = i + 1
+            while end < size and text[end] != c:
+                end += 2 if text[end] == "\\" else 1
+            if end >= size:
+                raise ValueError("a text without an end")
+            inside = text[i + 1:end]
+            if c == "'" and "\\" not in inside or c == '"' and "\\" not in inside and "$" not in inside:
+                why = ""
+                if blocks and blocks[-1] == "class" or first in ("const", "static") or params or attribute:
+                    why = "PHP does not permit a function call in a property, a constant or a default value. Set it in the constructor"
+                out.append((i, end + 1, inside, why))
+            i, before = end + 1, c
+            first = first or c
+            continue
+        m = here.match(text, i)
+        if m:
+            end = re.compile(r"^[ \t]*" + m.group(2) + r"\b", re.M).search(text, m.end())
+            if not end:
+                raise ValueError("a text without an end")
+            i, before = end.end(), "x"
+            continue
+        m = word.match(text, i)
+        if m:
+            low = m.group().lower()
+            if before not in ("::", "->", "$"):
+                if low in ("class", "interface", "trait", "enum"):
+                    pending = "class"
+                elif low in ("function", "fn"):
+                    pending, waits = "block", True
+                first = first or low
+            i, before = m.end(), "x"
+            continue
+        two = text[i:i + 2]
+        if two in ("::", "->"):
+            i, before = i + 2, two
+            continue
+        if text.startswith("?->", i):
+            i, before = i + 3, "->"
+            continue
+        if c == "(":
+            parens += 1
+            if waits:
+                params.append(parens)
+                waits = False
+        elif c == ")":
+            if params and params[-1] == parens:
+                params.pop()
+            parens -= 1
+        elif c == "]" and attribute:
+            attribute -= 1
+        elif c == "{":
+            blocks.append(pending)
+            pending, first = "block", ""
+        elif c == "}":
+            if blocks:
+                blocks.pop()
+            first = ""
+        elif c == ";":
+            first, waits, pending = "", False, "block"
+        if c not in ";{}":
+            first = first or c
+        i, before = i + 1, c
+    return out
+
+
+def js_texts(text):
+    out, i, size, before = [], 0, len(text), ""
+    last = ""  # the last word
+    while i < size:
+        c = text[i]
+        if c.isspace():
+            i += 1
+            continue
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            i = size if end < 0 else end
+            continue
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = size if end < 0 else end + 2
+            continue
+        if c == "`":
+            raise ValueError("a text with ` can have code in it")
+        if c == "/" and (before in "=(,:[!&|?{};+-*%~^<>" or last in ("return", "typeof", "case", "in", "of")):
+            end, group = i + 1, False
+            while end < size and (text[end] != "/" or group):
+                if text[end] == "\n":
+                    raise ValueError("a pattern without an end")
+                group = text[end] == "[" or group and text[end] != "]"
+                end += 2 if text[end] == "\\" else 1
+            i, before, last = end + 1, "x", ""
+            continue
+        if c in "'\"":
+            end = i + 1
+            while end < size and text[end] != c and text[end] != "\n":
+                end += 2 if text[end] == "\\" else 1
+            if end >= size or text[end] == "\n":
+                raise ValueError("a text without an end")
+            behind = re.compile(r"\s*(//|/\*)?(.?)", re.S).match(text, end + 1)
+            good = (before in tuple("=(,:[?|&") or last == "return") and (behind.group(1) or behind.group(2) in tuple(";,)]}|&?") or "\n" in text[end + 1:behind.start(2)] or not behind.group(2))
+            if "\\" not in text[i + 1:end]:
+                out.append((i, end + 1, text[i + 1:end], "" if good else "the place of this text is not clear"))
+            i, before, last = end + 1, c, ""
+            continue
+        m = re.compile(r"[\w$]+").match(text, i)
+        if m:
+            i, before, last = m.end(), "x", m.group()
+            continue
+        i, before, last = i + 1, c, ""
+    return out
+
+
+def py_texts(data):
+    """The same for Python, from its own parser. The places are in bytes."""
+    tree = ast.parse(data)
+    starts, at = [0], 0
+    for row in data.splitlines(True):
+        at += len(row)
+        starts.append(at)
+    not_free = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.JoinedStr, ast.MatchValue)) or type(node).__name__ == "TemplateStr":
+            not_free.update(map(id, ast.walk(node)))
+        elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            not_free.add(id(node.value))
+    names = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "os" and not isinstance(n.ctx, ast.Load) or isinstance(n, ast.arg) and n.arg == "os"
+             or isinstance(n, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)) and n.name == "os"
+             or isinstance(n, (ast.Import, ast.ImportFrom)) and any((a.asname or a.name) == "os" and not (isinstance(n, ast.Import) and a.name == "os") for a in n.names)]
+    out = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            why = "the name os has a different meaning in this file" if names else "the text is a part of a larger text" if id(node) in not_free else "" if node.lineno == node.end_lineno else "the text has more than one line"
+            out.append((starts[node.lineno - 1] + node.col_offset, starts[node.end_lineno - 1] + node.end_col_offset, node.value, why))
+    has_os = any(isinstance(n, ast.Import) and any(a.name == "os" and not a.asname for a in n.names) for n in tree.body)
+    place = None
+    if not has_os:
+        body = tree.body[:]
+        while body and (isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str) or isinstance(body[0], ast.ImportFrom) and body[0].module == "__future__"):
+            body.pop(0)
+        line = min([body[0].lineno, *(d.lineno for d in getattr(body[0], "decorator_list", []))])
+        if body[0].col_offset and not getattr(body[0], "decorator_list", []):
+            raise ValueError("no free line for the import")
+        place = starts[line - 1]
+    elif first := [n for n in tree.body if isinstance(n, ast.Import) and any(a.name == "os" and not a.asname for a in n.names)]:
+        out = [(a, b, v, why or ("the import of os comes later" if a < starts[first[0].lineno - 1] else "")) for a, b, v, why in out]
+    return out, place
+
+
+# ---- names -------------------------------------------------------------------------------
+class Names:
+    """One name for each value. The same value has the same name in all files."""
+
+    def __init__(self, known):
+        self.of = {v: n for n, v in known.items()}
+        self.value = dict(known)
+
+    def give(self, value, wish="", rule=""):
+        if value in self.of:
+            return self.of[value]
+        name = re.sub(r"[^A-Z0-9]+", "_", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", wish).upper()).strip("_")[:50]
+        bad = any(judge.random_text(w, 8) or judge.invented(w) for w in re.split(r"[^A-Za-z0-9]+", wish)) or value.lower() in wish.lower() or wish.lower() in value.lower()
+        if not name or bad or not TELLING.search(name) or not name[0].isalpha() or DANGEROUS.match(name):
+            name = re.sub(r"[^A-Z0-9]+", "_", rule.upper()).strip("_") if rule and not rule.startswith(("text-", "generic")) else "APP_SECRET"
+            name = name if name[0].isalpha() and not DANGEROUS.match(name) else "APP_SECRET"
+        full, n = name, 1
+        while full in self.value:
+            n += 1
+            full = f"{name}_{n}"
+        self.of[value], self.value[full] = full, value
+        return full
+
+    def exact(self, name, value):
+        """The name is fixed, as in .env. False if it has a different value already."""
+        if DANGEROUS.match(name) or not re.fullmatch(r"[A-Za-z_]\w{0,80}", name, re.A) or self.value.get(name, value) != value:
+            return False
+        self.value[name] = value
+        self.of.setdefault(value, name)
+        return True
+
+
+WISH = re.compile(r"([A-Za-z_][\w-]{0,60})['\"]?\s{0,20}\]?\s{0,20}(?:=>|=|:|,)\s{0,20}(?:\w+\s{0,5}\()?$")
+
+
+def wish_of(text, start):
+    row = text[max(text.rfind("\n", 0, start) + 1, start - 200):start]
+    m = WISH.search(row)
+    return m.group(1) if m else ""
+
+
+# ---- the plan ----------------------------------------------------------------------------
+READS = {"php": "getenv('%s')", "js": "process.env.%s", "ts": "process.env.%s!", "py": "os.environ['%s']"}
+KIND = {"php": "php", "ctp": "php", "inc": "php", "js": "js", "mjs": "js", "cjs": "js", "ts": "ts", "mts": "ts", "cts": "ts", "py": "py"}
+ADVICE = {"key": "a key file. Move it out of the project, and give the program its path in a variable", "json": "JSON cannot read a variable. Let the code read this value from a variable, and delete it here",
+          "page": "this file goes to the browser, so each visitor can read the secret. Move the call to the server", "doc": "a text or data file. Delete the value here",
+          "other": "this tool cannot change this type of file safely", "place": "the value is a part of a larger text, or in a comment"}
+
+
+def advice_for(name):
+    end = name.lower().rpartition(".")[2]
+    if rules.is_secret_file(name) and not rules.is_settings_file(name):
+        return ADVICE["key"]
+    if end in ("json", "jsonc", "lock"):
+        return ADVICE["json"]
+    if end in ("html", "htm", "vue", "svelte", "jsx", "tsx", "css"):
+        return ADVICE["page"]
+    if end in ("md", "txt", "csv", "tsv", "log", "sql", "rst", "bk", "bak", "old", "orig"):
+        return ADVICE["doc"]
+    return ADVICE["place"] if end in KIND or end in ("sh", "bash") else ADVICE["other"]
+
+
+def change_code(kind, name, data, wanted, names, rule_of):
+    """(new data, lines that changed, {line: why not}). `wanted`: {value: None for each place, or the lines}."""
+    text = data.decode("utf-8")
+    if kind == "py":
+        found, place = py_texts(data)
+        whole, line_of = data, lambda at: data.count(b"\n", 0, at) + 1
+        show = lambda a: data[:a].decode("utf-8")  # noqa: E731
+    else:
+        found, place = (php_texts if kind == "php" else js_texts)(text), None
+        whole, line_of = text, lambda at: text.count("\n", 0, at) + 1
+        show = lambda a: text[:a]  # noqa: E731
+    page = kind in ("js", "ts") and (BROWSER_FOLDER.search(name) or BROWSER_CODE.search(text))
+    out, at, done, not_done = [], 0, set(), {}
+    for start, end, value, why in sorted(found):
+        if value not in wanted or start < at:
+            continue
+        line = line_of(start)
+        if wanted[value] is not None and line not in wanted[value]:
+            continue
+        if why or page:
+            not_done[line] = ADVICE["page"] if page else why
+            continue
+        before = show(start)
+        read = READS[kind] % names.give(value, wish_of(before, len(before)), rule_of.get(value, ""))
+        out += [whole[at:start], read.encode() if kind == "py" else read]
+        at = end
+        done.add(line)
+    if not done:
+        return data, done, not_done
+    out.append(whole[at:])
+    new = (b"" if kind == "py" else "").join(out)
+    if kind == "py" and place is not None:
+        new = new[:place] + b"import os\n" + new[place:]
+    return new if kind == "py" else new.encode("utf-8"), done, not_done
+
+
+ROW = {"sh": re.compile(r"(\s*(?:export\s+|readonly\s+|local\s+)?([A-Za-z_]\w*)=)(['\"]?)([^\s'\"]+)\3(\s*(?:#.*)?)$"),
+       "compose": re.compile(r"(\s*(?:-\s+)?([A-Za-z_][\w.-]*):\s+)(['\"]?)([^\s'\"]+)\3(\s*(?:#.*)?)$"),
+       "list": re.compile(r"(\s*-\s+)(['\"]?)([A-Za-z_]\w*)=([^\s'\"]+)\2(\s*(?:#.*)?)$")}
+
+
+def change_rows(kind, data, wanted, names, rule_of):
+    rows, done, not_done = data.decode("utf-8").split("\n"), set(), {}
+    if kind == "sh" and any("<<" in r for r in rows):
+        return data, done, {}
+    for n, row in enumerate(rows, 1):
+        tail = "\r" if row.endswith("\r") else ""
+        m = ROW[kind].fullmatch(row.removesuffix("\r"))
+        pair = ROW["list"].fullmatch(row.removesuffix("\r")) if kind == "compose" and not m else None
+        start, wish, value, end = (m.group(1), m.group(2), m.group(4), m.group(5)) if m else (pair.group(1), pair.group(3), pair.group(4), pair.group(5)) if pair else ("",) * 4
+        if value not in wanted or wanted[value] is not None and n not in wanted[value]:
+            continue
+        if re.search(r"[$`\\]", value):
+            not_done[n] = "the value has a sign with a special meaning"
+            continue
+        read = "${%s:?}" % names.give(value, wish, rule_of.get(value, ""))
+        rows[n - 1] = (f'{start}"{read}"{end}' if m else f'{start}"{wish}={read}"{end}') + tail
+        done.add(n)
+    return "\n".join(rows).encode("utf-8"), done, not_done
+
+
+def change_settings(data, names, blocked):
+    """A .env file. Each value that is not public goes to the vault. The public lines stay, so the program still finds its file."""
+    rows, done, not_done = data.decode("utf-8").split("\n"), set(), {}
+    for n, row in enumerate(rows, 1):
+        row = row.removesuffix("\r")
+        if cleancopy.public_line(row):
+            continue
+        m = cleancopy.SETTING.match(row)
+        good = m and not any(judge.random_text(w, 12) or judge.invented(w) for w in re.split(r"[^A-Za-z0-9]+", m.group(2)))
+        tail = "\r" if rows[n - 1].endswith("\r") else ""
+        if row.lstrip().startswith("#"):
+            rows[n - 1] = ("# " + (m.group(2) if good else "a comment") + ": removed by agent-safe") + tail
+            done.add(n)
+            continue
+        raw = m.group(3).strip() if m else ""
+        quoted = re.fullmatch(r"(['\"])([^'\"\\]*)\1(?:\s+#.*)?", raw)
+        value = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", raw)
+        if blocked:
+            not_done[n] = blocked
+        elif not good or not value or "$" in value or not quoted and re.search(r"['\"\\]", value):
+            not_done[n] = "the form of this line is not clear"
+        elif not names.exact(m.group(2), value):
+            not_done[n] = "a different file has the same name with a different value, or the system uses this name"
+        else:
+            rows[n - 1] = f"# {m.group(2)}: agent-safe moved it out of the project" + tail
+            done.add(n)
+    return "\n".join(rows).encode("utf-8"), done, not_done
+
+
+def plan(checker, known, possible=False):
+    """Read the project and make the plan. Nothing is written. Returns (items to write, names, places for a person, places in packages)."""
+    result = checker.run("room")
+    if result["verdict"] == "incomplete":
+        raise Incomplete("The check of the project did not run fully. Run agent-safe report, and read the reason.")
+    checker.work.doing("Make the plan")
+    names, wanted_in, rule_of, places = Names(known), {}, {}, {}
+    for fid, value in checker.value_of.items():
+        item = checker.found.get(checker.listed.get(fid, fid))
+        if not item or not item["blocks"] or item["kind"] != "secret" or not (item["sure"] or possible) or fid in checker.listed:
+            continue
+        rule_of[value] = item["rule"]
+        for file, line in checker.lines_of.get(fid, ()):
+            places.setdefault(file, set()).add((line, value))
+            wanted_in.setdefault(value, {}).setdefault(file, set()).add(line)
+    wide = {v for v in wanted_in if len(v) >= 8 and not cleancopy.common(v) and not judge.is_weak(v)}  # these are looked for in each file
+    files = {clean(rel): rel for p in checker.files() if not p.is_symlink() and p.is_file() for rel in [p.relative_to(checker.root).as_posix()]}
+    ours = {c: r for c, r in files.items() if not advice.VENDOR.search(r) and ".git" not in r.split("/")}
+    compose = [r for r in ours.values() if COMPOSE.search(r)]
+    blocked = ""
+    for r in compose:
+        if b"env_file" in (read(checker, r) or b""):
+            blocked = "docker compose gives this file to a container (env_file). Add the name to \"environment:\" there first"
+    items, person = [], []
+
+    def one(shown, rel, work):
+        data = read(checker, rel)
+        if data is None:
+            return
+        try:
+            new, done, not_done = work(data)
+        except (ValueError, SyntaxError, RecursionError, MemoryError, IndexError):
+            new, done, not_done = data, set(), {}
+        if new != data:
+            items.append(dict(name=rel, what="changed", before=data, data=new, count=len(done)))
+        left = {line for line, _ in places.get(shown, ()) if line not in done} | set(not_done)
+        person.extend((shown, line, not_done.get(line) or advice_for(rel)) for line in left)
+        places.pop(shown, None)
+    order = sorted(ours.items(), key=lambda x: (not rules.is_settings_file(x[1]), x[0]))  # .env first: its names are fixed
+    for shown, rel in order:
+        end = rel.lower().rpartition(".")[2]
+        wanted = {v: None if v in wide else where.get(shown, set()) for v, where in wanted_in.items() if v in wide or shown in where}
+        if rules.is_settings_file(rel) and not SAMPLE.search(rel):
+            one(shown, rel, lambda d: change_settings(d, names, blocked))
+        elif end in KIND and wanted:
+            one(shown, rel, lambda d, k=KIND[end], r=rel, w=wanted: change_code(k, r, d, w, names, rule_of))
+        elif wanted and (COMPOSE.search(rel) or end in ("sh", "bash")):
+            one(shown, rel, lambda d, k="compose" if COMPOSE.search(rel) else "sh", w=wanted: change_rows(k, d, w, names, rule_of))
+    packages = 0
+    for shown, rows in places.items():
+        if shown in ours:
+            person.extend((shown, line, advice_for(ours[shown])) for line, _ in rows)
+        else:
+            packages += len(rows)
+    used = {n for i in items for n in names.value if n not in known or n.encode() in i["data"]}
+    return items, {n: names.value[n] for n in names.value if n in used or n in known}, sorted(set(person), key=lambda x: (x[0], x[1] or 0)), packages
+
+
+def read(checker, rel):
+    path = checker.root / rel
+    try:
+        if path.is_symlink() or path.stat().st_size > min(MAX_FILE, 20_000_000):
+            return None
+        data = path.read_bytes()
+        data.decode("utf-8")
+        return data
+    except (OSError, UnicodeError):
+        return None
+
+
+def fingerprint(items):
+    h = hashlib.sha256()
+    for i in items:
+        h.update(json.dumps([i["name"], hashlib.sha256(i["before"]).hexdigest(), hashlib.sha256(i["data"]).hexdigest()]).encode() + b"\n")
+    return h.hexdigest()
+
+
+# ---- the vault ---------------------------------------------------------------------------
+def folder(checker):
+    return home() / "vault" / checker.ident("vault", str(checker.root))
+
+
+def values(place):
+    """{name: value} of the vault, or {} if there is none."""
+    try:
+        data = json.loads((place / "values.json").read_text("utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        raise Incomplete("The vault cannot be read. If you locked it, start the program with the command that the lock showed.") from None
+    if not isinstance(data, dict) or not all(isinstance(v, str) and "\0" not in v and re.fullmatch(r"[A-Za-z_]\w*", k, re.A) and not DANGEROUS.match(k) for k, v in data.items()):
+        raise Incomplete("The file in the vault is damaged.")
+    return data
+
+
+def save(place, name, data):
+    place.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, new = tempfile.mkstemp(dir=place, prefix=".new-")  # only this user can read it
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(new, place / name)
+    except BaseException:
+        os.unlink(new)
+        raise
+
+
+def apply(checker, items, wanted):
+    """First the vault, then the project. The old files go into the vault."""
+    place = folder(checker)
+    if place.resolve().is_relative_to(checker.root):
+        raise Incomplete("The vault must be outside the project.")
+    if (place / "locked").exists():
+        raise Incomplete("The vault of this project is locked. A person must open it first.")
+    save(place, "values.json", {**values(place), **wanted})
+    keep = bringback.apply(checker.root, items)
+    old = place / f"before-{secrets.token_hex(4)}"
+    shutil.move(str(keep), old)
+    save(place, "last.json", dict(folder=old.name, files={i["name"]: hashlib.sha256(i["data"]).hexdigest() for i in items}))
+    return place
+
+
+def undo(checker):
+    """The files of the last move, as they were. A file that changed after it stays. Returns (files that are back, files that stay)."""
+    place = folder(checker)
+    try:
+        last = json.loads((place / "last.json").read_text("utf-8"))
+        old, files = place / Path(last["folder"]).name, dict(last["files"])
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Incomplete("There is no move that can be undone.") from None
+    items, stay = [], []
+    for name, want in files.items():
+        now, before = bringback.read(checker.root, name), bringback.read(old, name)
+        if now and before and hashlib.sha256(now[0]).hexdigest() == want:
+            items.append(dict(name=name, what="changed", before=now[0], data=before[0]))
+        else:
+            stay.append(name)
+    if items:
+        shutil.rmtree(bringback.apply(checker.root, items))
+    if not stay:
+        (place / "last.json").unlink()
+    return [i["name"] for i in items], stay
+
+
+def run(checker, command):
+    """Start a program with the values. It replaces this program, so signals and the exit status are the ones of the program."""
+    place = folder(checker)
+    if (place / "locked").exists():
+        raise Incomplete("The vault is locked. Start the program with the command that the lock showed.")
+    known = values(place)
+    if not known:
+        raise Incomplete("The vault has no values for this project. Run agent-safe move-out first.")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_SAFE_")}
+    os.chdir(checker.root)
+    try:
+        os.execvpe(command[0], command, {**env, **known})
+    except OSError:
+        raise Incomplete("The program could not start. Look at its name.") from None
