@@ -394,7 +394,7 @@ def is_broken(name, old, new):
     return valid(name, new) is False and valid(name, old) is True
 
 
-def guide_text(places, kinds, left_out, broken=()):
+def guide_text(places, kinds, left_out, broken=(), without=()):
     rows = [f"| `{m}` | {kinds.get(m, 'a found value')} | {', '.join(f'`{p}`' for p in where[:4])}{f' and {len(where) - 4} more' if len(where) > 4 else ''} |" for m, where in sorted(places.items(), key=lambda x: (-len(x[1]), x[0]))]
     text = """# This project is a clean copy
 
@@ -420,6 +420,8 @@ A tool made this copy for work with an AI agent. The real secrets are not here.
         text += "\n## Marks\n\n| Mark | What it is | Where |\n|---|---|---|\n" + "\n".join(rows[:300]) + "\n"
         if len(rows) > 300:
             text += f"\nAnd {len(rows) - 300} more marks.\n"
+    if without:
+        text += "\n## Folders that the owner left out\n\nMost of them have temporary files. If a program needs one of them, make it again as an empty folder. Do not remove code that uses them.\n\n" + "\n".join(f"- `{n}`" for n in without[:100]) + "\n"
     if left_out:
         text += "\n## Files that are not here\n\n" + "\n".join(f"- `{n}`" for n in left_out[:100]) + "\n" + (f"\nAnd {len(left_out) - 100} more files.\n" if len(left_out) > 100 else "")
     return text
@@ -828,7 +830,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=(), 
                     for n, line in enumerate(path.read_bytes().split(b"\n"), 1):
                         for m in judge.MARK.findall(line.decode("latin-1")):
                             places.setdefault(m, []).append(f"{plain_name(shown(name))}:{n}")
-            (root / page).write_text(guide_text(places, kinds, sorted({plain_name(shown(n)) for n in left_out}), sorted({plain_name(shown(n)) for n in broken()})), encoding="utf-8")
+            (root / page).write_text(guide_text(places, kinds, sorted({plain_name(shown(n)) for n in left_out}), sorted({plain_name(shown(n)) for n in broken()}), sorted({plain_name(shown(n)) for n in without})), encoding="utf-8")
         page = next(n for n in (GUIDE, *(f"AGENT-SAFE-{i}.md" for i in range(2, 1000))) if not os.path.lexists(root / n))
         seen = []
 

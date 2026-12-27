@@ -65,7 +65,7 @@ def items(info, first):
     out = [
         item("report", "Check again" if check else "Check the project", "Reads each file and the Git history, and looks for secrets and traps.", time=about(check.get("seconds"), "Some seconds for a small project, some minutes for a large one"),
              then="You see the answer, and the next step.", skip="" if not check else "A new copy reads all files again, so this only costs time." if check.get("changed") and first == "copy" else "Nothing changed after the last check." if not check.get("changed") else ""),
-        item("copy", "Make a new copy" if copy else "Make a clean copy", "Writes a new folder beside the project. Each found secret becomes a mark.", time=copy_time, then="You look at a short list. Then the agent can start.", blocked=no_copy or ("First bring the work of the agent back." if first == "back" else ""),
+        item("copy", "Make a new copy" if copy else "Make a clean copy", "Writes a new folder beside the project. Each found secret becomes a mark there.", changes="Your project does not change, so it keeps all real values. No second place gets them.", time=copy_time, then="You look at a short list. Then the agent can start.", blocked=no_copy or ("First bring the work of the agent back." if first == "back" else ""),
              skip="The project did not change after the last copy." if copy and not copy.get("changed") else ""),
     ]
     if copy:
@@ -78,7 +78,7 @@ def items(info, first):
         out.append(item("back", "Bring the work back", "Shows what the agent did, and then asks you.", changes="Your project changes only after a second yes.", time="Some seconds", then="Your project has the new work, with its real values.",
                         blocked="" if info.get("worked") else "Nothing changed in the copy yet. First the agent must work there."))
     if check.get("sure") or info.get("moved"):
-        out.append(item("move", "Move the secrets out", "Shows how each secret can leave the code and become a variable, and then asks you.", changes="Your project changes only after a second yes. You can undo it.", time=about(check.get("seconds"), "Like a check"),
+        out.append(item("move", "Move the secrets out", "Shows how each secret can leave the code and become a variable, and then asks you. The real values are saved in a vault first.", changes="Your project changes only after a second yes. You can undo it.", time=about(check.get("seconds"), "Like a check"),
                         then="You test the program. After this, the project itself is cleaner, not only a copy."))
     if info.get("moved"):
         out.append(item("test", "Test the program", "Shows the command that starts your program with the moved secrets.", then="You say if it works. If not, you can undo the move."))

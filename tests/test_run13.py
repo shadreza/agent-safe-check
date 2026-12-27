@@ -16,7 +16,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from checker import cleancopy, core, flow, inside, menu, rules
+from checker import cleancopy, core, flow, inside, live, menu, rules
 from tests import test_checker, test_fix
 from tests.test_judge import human
 
@@ -290,12 +290,34 @@ class Run13(test_checker.Case):
         self.write("app/src/b.txt", "x\n")
         self.write("app/src/Cache/b.php", "x\n")  # code
         self.write("vendor/x/tmp/b.php", "x\n")
+        self.write("lib/x/tests/tmp/b.txt", "x\n")  # a part of the tests of a library
         self.assertEqual(self.state()["leftovers"], [["app/tmp", 1]])
-        base = dict(copy=None, path=str(self.repo), leftovers=[["app/tmp", 1]])
+        base = dict(copy=None, path=str(self.repo), leftovers=[["app/tmp", 1], ["old/tmp", 5]])
         (self.repo / "a").mkdir()
-        for info, text, words in ((base, "", ["--without=app/tmp"]), ({**base, "leftovers": []}, "", []), (base, "-", []), (base, "app/tmp, --out=/x", ["--without=app/tmp", "--without=--out=/x"]), ({**base, "copy": {"without": ["a"]}}, "", ["--without=a", "--without=app/tmp"]), ({**base, "copy": {"without": ["a"]}}, "-", [])):
-            with mock.patch("builtins.input", lambda _, text=text: text), mock.patch("builtins.print"):
-                self.assertEqual(menu.ask_without(info), words)
+        both, screen, shown = ["--without=app/tmp", "--without=old/tmp"], live.Screen(open(os.devnull, "w"), color=False), []
+
+        def ask(info, *keys):
+            keys = list(keys)
+
+            def choose(_, choices, *more, **words):
+                shown.append(choices)
+                self.assertEqual(len([c for c in choices if c.get("why")]), 1)
+                return keys.pop(0)
+            with mock.patch.object(menu, "choose", choose), mock.patch("builtins.print"):
+                out = menu.ask_without(screen, info)
+            self.assertEqual(keys, [])
+            return out
+        self.assertEqual(ask(base, "out"), both)
+        self.assertEqual(ask(base, "all"), [])
+        self.assertIsNone(ask(base, None))
+        self.assertEqual(ask({**base, "leftovers": []}), [])  # no question if there is nothing to ask
+        self.assertEqual(ask(base, "some", "go"), both)
+        self.assertEqual(ask(base, "some", "=app/tmp", "go"), ["--without=old/tmp"])
+        self.assertEqual(ask(base, "some", "=app/tmp", "=app/tmp", "go"), both)
+        self.assertIsNone(ask(base, "some", "=app/tmp", None))
+        self.assertEqual(ask({**base, "copy": {"without": ["a", "gone"]}}, "out"), ["--without=a", *both])  # "gone" is not there now
+        self.assertTrue(any("[ ] app/tmp" in c["name"] for choices in shown for c in choices))
+        screen.out.close()
 
     def test_times_have_no_names(self):
         value = self.secret("very-special.py")

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.20.1, 2026-12-28
+
+- **The question about folders is a clear selection now,** with one best answer: leave them out, choose one by one, or copy all. It says that your project keeps all folders, and what each folder is. Before, a person had to write a text.
+- If there is nothing to leave out, the tool does not ask.
+- The menu says where the real values are: a clean copy leaves them in your project, and `move-out` saves them in the vault before it changes a file.
+- `AGENT-SAFE.md` names the folders that were left out, so that the agent does not remove code that uses them.
+- A small `tmp` folder in the tests of a library is not in the list.
+
 ## 0.20.0, 2026-12-28
 
 **A clean copy needs much less time.** In a test with the same files six times, as many old projects have them, a copy needed 0:42 and not 2:11 with version 0.16.0. Both copies were the same, byte for byte, except for the marks and the guide.

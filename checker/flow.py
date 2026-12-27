@@ -18,7 +18,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import advice, core, integrity, live
+from . import advice, core, integrity, judge, live
 
 PROGRAM = Path(__file__).resolve().parent.parent / "agent-safe"
 FILE = "last.json"
@@ -178,7 +178,7 @@ def leftovers(checker, most=8):
             dirs.remove(d)
             path = os.path.join(folder, d)
             name, count = os.path.relpath(path, checker.root), sum(len(n) for _, _, n in os.walk(path))
-            if count and "," not in name and checker.hide(core.clean(name)) == name:
+            if count and not judge.TEST_FOLDER.search(name + "/") and checker.hide(core.clean(name)) == name:
                 out.append((count, name))
         dirs[:] = [d for d in dirs if d not in core.SKIP_DIRS and not advice.VENDOR.search(f"{d}/")]
     return [(name, count) for count, name in sorted(out, reverse=True)[:most]]

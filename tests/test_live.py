@@ -305,13 +305,16 @@ except PermissionError: print("closed")"""
         self.write("tmp/x.txt", "x\n")
         self.write(".gitignore", "tmp/\n")  # the menu proposes it, but it is not in Git
         self.commit("x")
-        code, out = self.app(("q to go back", b"\r"), ("FINISHED", b""), ("q to go back", b"\r"), ("Leave out:", b"\r"), ("FINISHED", b""), ("q to go back", b"\r"), ("go back to the project", b"\r"), ("q to go back", b"q"),
+        code, out = self.app(("q to go back", b"\r"), ("FINISHED", b""), ("q to go back", b"\r"), ("q: do not start the copy", b"\r"), ("FINISHED", b""), ("q to go back", b"\r"), ("go back to the project", b"\r"), ("q to go back", b"q"),
                              words=("open", str(self.repo)))
         self.assertEqual(code, 0)
         self.assertNotIn(value, out)
         copy = self.repo.with_name(self.repo.name + "-clean")
         self.assertTrue((copy / "AGENT-SAFE.md").is_file())
         self.assertFalse((copy / "tmp").exists())
+        self.assertIn("- `tmp`", (copy / "AGENT-SAFE.md").read_text())
+        self.assertTrue((self.repo / "tmp/x.txt").is_file())
+        self.assertIn("Your project keeps them", out)
         self.assertIn(f"cd {copy}", out)
         self.assertIn("Read AGENT-SAFE.md first", out)
 

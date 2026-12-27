@@ -116,12 +116,12 @@ def block(screen, choices, at, frame=0, last="", way=None):
     return out
 
 
-def choose(screen, choices, last="q to stop", way=None):
+def choose(screen, choices, last="q to stop", way=None, start=0):
     """Select a line with the arrow keys or a number. Returns the name of the action, or None.
     The first line is the best one. Below the list, a box says what Enter does. `way`: (names, stage) for the moving picture."""
     import termios
     import tty
-    stream, at, frame, tall = sys.stdin.fileno(), 0, 0, 0
+    stream, at, frame, tall = sys.stdin.fileno(), start, 0, 0
     old = termios.tcgetattr(stream)
     moves = bool(way) and screen.color and not os.environ.get("AGENT_SAFE_STILL")
 
@@ -230,25 +230,40 @@ def wait(screen, text, work):
         screen.close()
 
 
-def ask_without(info):
-    """Which folders does the agent not need? Returns the words for the command. Enter takes the list that is shown."""
+KINDS = {"tmp": "temporary files. The program makes them again", "temp": "temporary files. The program makes them again", ".cache": "saved results. The program makes them again", "graphify-out": "the output of a tool. The tool can make it again"}
+
+
+def ask_without(screen, info):
+    """Which folders does the agent not need? Returns the words for the command, or None to go back. The project itself keeps all folders."""
     last = [n for n in (info["copy"] or {}).get("without") or [] if os.path.lexists(os.path.join(info.get("path", ""), n))]
-    found = [(n, c) for n, c in info.get("leftovers") or [] if n not in last]
-    usual = [*last, *(n for n, _ in found)]
-    print("  Folders that the agent does not need stay out of the copy. Fewer files are safer and faster, and other scanners do not stop at old build files.")
-    if usual:
-        print("  These will stay out:")
-        for name in last:
-            print(f"    {clean(name)}  (as last time)")
-        for name, count in found:
-            print(f"    {clean(name)}  ({count:,} files)")
-        print("  " + live.Screen().paint(" Enter ", BADGE) + "  Best: leave these out\n     -     Copy all of them too\n   a, b    Leave out other paths, with a comma between them")
-    else:
-        print("  " + live.Screen().paint(" Enter ", BADGE) + "  Best: go on, there is nothing to leave out\n   a, b    Leave out these paths, with a comma between them")
-    text = input("  Leave out: ").strip()
-    folders = usual if not text else [] if text == "-" else [t.strip() for t in text.split(",") if t.strip()]
+    count = dict(info.get("leftovers") or [])
+    names = [*last, *(n for n in count if n not in last)]
+    if not names:
+        return []
+    out, at = set(names), 0
+    files = lambda some: f"{sum(count.get(n, 0) for n in some):,} files" if any(n in count for n in some) else "chosen the last time"  # noqa: E731
+    print(screen.paint("  One question before the copy starts:", "1") + " these folders look like leftovers.\n  Your project keeps them. Only the copy for the agent can be without them.\n")
+    for n in names:
+        print(screen.fit([("    " + clean(n), "36"), (f"  {count[n]:,} files, " if n in count else "  as the last time, ", "2"), (KINDS.get(n.rsplit("/", 1)[-1], "you chose it"), "2")]))
     print()
-    return [f"--without={f}" for f in folders]
+    choice = choose(screen, [option("out", "Leave them out of the copy", "Starts the copy without these folders. Nothing is deleted in your project.", why="The agent does not need them. The copy is smaller, quicker and safer.", short=files(names)),
+                             option("some", "Choose one by one", "Shows the list. You mark what stays out.", short="if the agent needs one of them"),
+                             option("all", "Copy all of them too", "Starts the copy with all folders. Found secrets in them are blanked too.", short="slower, and other scanners can stop at them")], "q: do not start the copy", (guide.TODAY, 1))
+    if choice is None:
+        return None
+    while choice == "some":
+        rows = [option("go", "Start the copy", f"Leaves out {len(out)} of {len(names)} folders. Your project keeps all of them.", why="Your choice is ready." if at else "All folders are marked. Go down to change one.", short=f"{len(out)} stay out")]
+        rows += [option("=" + n, ("[x] " if n in out else "[ ] ") + clean(n), "Changes the mark. [x] stays out of the copy, [ ] goes into it.", short=f"{count[n]:,} files" if n in count else "") for n in names]
+        picked = choose(screen, rows, "q: do not start the copy", start=at)
+        if picked is None:
+            return None
+        if picked == "go":
+            choice = "out"
+        else:
+            out ^= {picked[1:]}
+            at = 1 + names.index(picked[1:])
+    print()
+    return [f"--without={n}" for n in names if n in out] if choice == "out" else []
 
 
 def card(screen, info, lines):
@@ -316,7 +331,7 @@ def move(screen, folder, info):
         return False
     print()
     undo = [option("--undo", "Undo the last move", "Puts the files back as they were.", short="the files as before")] if info.get("moved") else []
-    choice = choose(screen, [option("--apply", "Move them out now", "Changes the files of the list, and puts the values in the vault. You can undo it.", why="You saw the plan. First commit or save your own work, so that you can compare.", short=""),
+    choice = choose(screen, [option("--apply", "Move them out now", "First saves the real values and the old files in the vault. Then changes the files of the list. You can undo it.", why="You saw the plan. First commit or save your own work, so that you can compare.", short=""),
                              option("--all", "See all places for a person", "Shows the full list of places that the tool cannot change safely.", short="the full list"), *undo,
                              option(None, "Later", "Nothing is written.", short="nothing changes")], "q: later", (guide.ALWAYS, 1))
     if not choice:
@@ -386,8 +401,11 @@ def project(screen, folder):
             print(f"  Is a different copy running now, in another terminal? Then wait for it.\n  If not, look at the folder, and delete it:\n\n    ls -lad {place}\n    rm -r {place}")
             input("\n  Enter: look again ")
         elif choice == "copy":
+            without = ask_without(screen, info)
+            if without is None:
+                continue
             print(screen.paint("  Your project does not change. Ctrl-C stops the work, and leaves nothing.\n", "2"), flush=True)
-            code = start(["clean-copy", folder, "--out", str(flow.free_name(Path(folder))), "--leave-out", "--quiet-next", *ask_without(info)])
+            code = start(["clean-copy", folder, "--out", str(flow.free_name(Path(folder))), "--leave-out", "--quiet-next", *without])
             good = code in (0, 1)
             if code < 0:
                 print("  The program was killed. A folder .agent-safe-copy-... can still be beside the project, with secrets in it.")
