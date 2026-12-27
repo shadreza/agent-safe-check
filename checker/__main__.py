@@ -131,7 +131,7 @@ def copy(a, work):
         for s in work.done:
             row = steps.setdefault(s["key"], [s["key"], 0, 0, 0])
             row[1:] = [row[1] + 1, row[2] + s["count"], round(row[3] + s["seconds"], 1)]
-        flow.remember(checker, copies=dict(list(copies.items())[-20:]), copy=dict(parts=parts, steps=list(steps.values()), rounds=r["rounds"], version=doctor.VERSION, back=True, time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
+        flow.remember(checker, copies=dict(list(copies.items())[-20:]), copy=dict(guide=r["guide"], parts=parts, steps=list(steps.values()), rounds=r["rounds"], version=doctor.VERSION, back=True, time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
     work.finish()
     work.close()
 
@@ -203,6 +203,8 @@ def move(a, work):
     checker = Checker(a.project, work=work)
     if a.undo:
         files, stay = moveout.undo(checker)
+        if not stay:
+            checker._save(flow.FILE, {k: v for k, v in flow.load(checker).items() if k not in ("moved", "tested")})
         work.close()
         print(f"Back as before: {len(files)} files." + "".join(f"\n    {checker.safe_name(n)}" for n in files))
         if stay:
@@ -218,6 +220,8 @@ def move(a, work):
     late = a.apply and data.get("move") != now
     checker._save(flow.FILE, {**flow.load(checker), "move": now})
     place = moveout.apply(checker, items, wanted) if a.apply and not late and items else None
+    if place:
+        flow.note(checker, "moved")
     work.close()
     print(f"{'Moved' if place else 'Can move'} out of the code: {sum(i['count'] for i in items):,} lines in {len(items):,} files, with {len(wanted):,} variables")
     for i in items:
@@ -298,6 +302,8 @@ def back(a, work):
             print(f"The old files are in {checker.safe_name(str(keep))}. They can have secrets. Delete this folder when all is good.")
     else:
         print("\nNothing was written, because no file can go back without a person.")
+    if not items or a.apply and chosen and not bad and (a.all or not rest):
+        flow.note(checker, "brought")  # nothing is left, so the menu does not ask again
     return 1 if late or bad or (rest and not (a.all and a.apply)) or any(i["lines"] for i in chosen if a.apply) else 0
 
 
@@ -334,6 +340,9 @@ def main():
     o.add_argument("project")
     z = sub.add_parser("state")  # for the menu and the page. No help text, so it is not in the list
     z.add_argument("project")
+    w = sub.add_parser("note")  # for the menu: a person says that a step is done
+    w.add_argument("project")
+    w.add_argument("what", choices=["looked", "tested", "brought"])
     b = sub.add_parser("bring-back", help="bring the work of an agent from a clean copy back to the project. The real values stay in their lines")
     b.add_argument("project")
     b.add_argument("--copy", help="the clean copy. Default: the last one")
@@ -386,6 +395,9 @@ def main():
         if a.cmd == "state":
             integrity.lock_network()
             print(json.dumps(flow.state(Checker(a.project))))
+            return 0
+        if a.cmd == "note":
+            flow.note(Checker(a.project), a.what)
             return 0
         if a.cmd == "times":
             print("\n".join(flow.show_times(Checker(a.project))))
@@ -450,7 +462,8 @@ def main():
                     told += [f"NOT CHECKED: {p}" for p in data["problems"][:3]]
                     work.answer(data["answer"], data["answer_text"], told)
                     work.advice(data["groups"])
-                    print({"yes": "\nNext:   start the agent in a sandbox. No tool finds each secret.", "unknown": "\nNext:   read why a part did not run. Then check again.",
+                    if not a.quiet_next:  # the menu has only one voice
+                        print({"yes": "\nNext:   start the agent in a sandbox. No tool finds each secret.", "unknown": "\nNext:   make a clean copy for the agent. Only the Git history is missing here." if not checker.git_dir() and len(result["problems"]) == 1 else "\nNext:   read why a part did not run. Then check again.",
                            "person": "\nNext:   open the report. A person looks at each possible issue. It has the repairs too."}.get(data["answer"], "\nNext:   open the report. For each group it has the repairs, the most secure one first."))
                 else:
                     print(f"Can an AI agent use this project? {data['answer_text']}\n{c['sure']} certain issues, {c['possible']} possible issues.")

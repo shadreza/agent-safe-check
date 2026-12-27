@@ -664,7 +664,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
     not_wanted = 0
     for folder in without:  # after the check: a value in this folder must go out of the other files too
         rest = [row for row in listing if (n := row[2] if has_git else row[1]) != folder and not n.startswith(folder + "/")]
-        if len(rest) == len(listing):
+        if len(rest) == len(listing) and not (source.root / folder).is_dir():  # Git can ignore the folder. Then it is not in the copy anyway
             raise Incomplete("One of the folders to leave out has no file in the project. Look at its name.")
         not_wanted += len(listing) - len(rest)
         listing = rest

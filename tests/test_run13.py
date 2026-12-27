@@ -291,7 +291,8 @@ class Run13(test_checker.Case):
         self.write("app/src/Cache/b.php", "x\n")  # code
         self.write("vendor/x/tmp/b.php", "x\n")
         self.assertEqual(self.state()["leftovers"], [["app/tmp", 1]])
-        base = dict(copy=None, leftovers=[["app/tmp", 1]])
+        base = dict(copy=None, path=str(self.repo), leftovers=[["app/tmp", 1]])
+        (self.repo / "a").mkdir()
         for info, text, words in ((base, "", ["--without=app/tmp"]), ({**base, "leftovers": []}, "", []), (base, "-", []), (base, "app/tmp, --out=/x", ["--without=app/tmp", "--without=--out=/x"]), ({**base, "copy": {"without": ["a"]}}, "", ["--without=a", "--without=app/tmp"]), ({**base, "copy": {"without": ["a"]}}, "-", [])):
             with mock.patch("builtins.input", lambda _, text=text: text), mock.patch("builtins.print"):
                 self.assertEqual(menu.ask_without(info), words)

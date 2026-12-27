@@ -29,11 +29,11 @@ The last lines must all say `ok`. To examine the setup again, run `agent-safe do
 
 ## How you use it
 
-Type `agent-safe`. A menu opens. Select "Work on a project", and give the folder:
+Go to the folder of your project and type `agent-safe`. The line with **DO THIS NOW** is the best next step, so press Enter:
 
 ![The menu](docs/menu.png)
 
-The screen of the project shows what is done, and the best next step. Stop when you want: the tool remembers it, and sees if the project changed.
+The screen of the project shows where you are, what to do now, and what not to do now. Before you press Enter, the box says what will happen. Stop when you want: the tool remembers it, and sees if the project changed.
 It works over SSH too:
 
 ![The screen of a project](docs/project.png)

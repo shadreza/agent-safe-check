@@ -277,26 +277,61 @@ except PermissionError: print("closed")"""
 
     def test_app_checks_a_project(self):
         value = self.secret("a.py")
-        code, out = self.app(("q to stop", b"1"), ("Work on a project", b"\r"), ("Path:", b"no-such-folder\r"), ("Try again", b"'" + str(self.repo).encode() + b"'\r"),
-                             ("q to go back", b"\r"), ("Enter: see the next step", b"\r"), ("q to go back", b"q"), ("q to stop", b"q"))
+        code, out = self.app(("q to stop", b"1"), ("Choose a project folder", b"\r"), ("Path:", b"no-such-folder\r"), ("Try again", b"'" + str(self.repo).encode() + b"'\r"),
+                             ("q to go back", b"\r"), ("FINISHED", b""), ("q to go back", b"q"), ("q to stop", b"q"))
         self.assertEqual(code, 0)
         self.assertNotIn(value, out)
         self.assertIn("STOP", out)
         self.assertIn("1 certain", out)
-        self.assertLess(out.index("no check yet"), out.index("You do not need a new one"))
+        self.assertLess(out.index("No check yet"), out.index("Make a clean copy"))
+        self.assertIn("DO THIS NOW", out)
         self.assertNotIn("None", out)  # a line without a color
         self.assertEqual(len(list(Path(self.tmp.name, "agent-safe-reports").glob("*.html"))), 1)
 
     def test_app_does_not_run_a_path(self):
         """A path is never a command, and its strange characters do not reach the terminal."""
         mark = Path(self.tmp.name) / "RAN"
-        for name in (f"$(touch {mark.name})", f"a; touch {mark.name}", "--help", "x\u202ey"):
+        for n, name in enumerate((f"$(touch {mark.name})", f"a; touch {mark.name}", "--help", "x\u202ey"), 1):
             Path(self.tmp.name, name).mkdir()
-            code, out = self.app(("q to stop", b"1"), ("Work on a project", b"\r"), ("Path:", name.encode() + b"\r"), ("q to go back", b"\r"), ("Enter: see the next step", b"\r"), ("q to go back", b"q"), ("q to stop", b"q"))
+            code, out = self.app(("q to stop", b"%d" % n), ("A different folder" if n > 1 else "Choose a project folder", b"\r"), ("Path:", name.encode() + b"\r"), ("q to go back", b"\r"), ("FINISHED", b""), ("q to go back", b"q"), ("q to stop", b"q"))
             self.assertEqual(code, 0)
             self.assertFalse(mark.exists(), name)
             self.assertIn("Can an AI agent use this project?", out)
             self.assertNotIn("usage:", out)
+
+    def test_way_with_the_enter_key(self):
+        """A person who only presses Enter gets from nothing to a copy that is ready for the agent."""
+        value = self.secret("a.py")
+        self.write("tmp/x.txt", "x\n")
+        self.write(".gitignore", "tmp/\n")  # the menu proposes it, but it is not in Git
+        self.commit("x")
+        code, out = self.app(("q to go back", b"\r"), ("FINISHED", b""), ("q to go back", b"\r"), ("Leave out:", b"\r"), ("FINISHED", b""), ("q to go back", b"\r"), ("go back to the project", b"\r"), ("q to go back", b"q"),
+                             words=("open", str(self.repo)))
+        self.assertEqual(code, 0)
+        self.assertNotIn(value, out)
+        copy = self.repo.with_name(self.repo.name + "-clean")
+        self.assertTrue((copy / "AGENT-SAFE.md").is_file())
+        self.assertFalse((copy / "tmp").exists())
+        self.assertIn(f"cd {copy}", out)
+        self.assertIn("Read AGENT-SAFE.md first", out)
+
+    def test_way_back_with_the_enter_key(self):
+        value = self.secret("a.py")
+        self.write("b.py", "x = 1\n")
+        self.commit("x")
+        self.env["HOME"] = self.tmp.name
+        self.tool("report", str(self.repo), "--out", str(Path(self.tmp.name) / "page.html"))
+        copy = self.repo.with_name(self.repo.name + "-clean")
+        self.tool("clean-copy", str(self.repo), "--leave-out")
+        (copy / "b.py").write_text("x = 2\n")
+        os.utime(copy / "b.py", (time.time() + 3,) * 2)
+        time.sleep(3)
+        code, out = self.app(("q to go back", b"\r"), ("q: later", b"\r"), ("q: later", b"\r"), ("q to go back", b"\r"), ("q: later", b"\r"), ("q to go back", b"\r"), ("q: go back", b"2\r"), ("q to go back", b"q"), words=("open", str(self.repo)))
+        self.assertEqual(code, 0)
+        self.assertNotIn(value, out)
+        self.assertEqual((self.repo / "b.py").read_text(), "x = 2\n")
+        self.assertIn("os.environ[", (self.repo / "a.py").read_text())
+        self.assertIn("the old answer does not count now", " ".join(re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|│", "", out).split()))
 
     def test_app_arrow_keys_and_small_terminal(self):
         code, out = self.app(("q to stop", b"\x1b[B\x1b[B\r"), ("Enter: go back", b"\r"), ("q to stop", b"\x1b"), columns=60)

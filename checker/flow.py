@@ -144,7 +144,29 @@ def state(checker):
         data["copy"] = None
     checker.safe_name(checker.root.name)  # now hide() is ready
     leftover = any(checker.root.parent.glob(".agent-safe-copy-*"))
-    return dict(name=checker.safe_name(checker.root.name), path=checker.safe_name(str(checker.root)), git=bool(checker.git_dir()), leftover=leftover, leftovers=leftovers(checker), check=data["check"], copy=data["copy"])
+    number = lambda k: data[k] if isinstance(data.get(k), (int, float)) else 0  # noqa: E731
+    copied = data["copy"]["time"] if data["copy"] else 0
+    notes = dict(moved=number("moved"), brought=number("brought"), tested=number("tested") >= number("moved") > 0, looked=number("looked") >= copied > 0,
+                 worked=newer(Path(data["copy"]["folder"]), max(copied, number("brought"))) if data["copy"] and data["copy"].get("back") else 0)
+    return dict(name=checker.safe_name(checker.root.name), path=checker.safe_name(str(checker.root)), git=bool(checker.git_dir()), leftover=leftover, leftovers=leftovers(checker), check=data["check"], copy=data["copy"], **notes)
+
+
+def newer(folder, then):
+    """How many files and folders of the copy changed after this time? It looks at times only, and opens no file."""
+    count = 0
+    for at, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if d not in core.SKIP_DIRS and d != ".git"]
+        for n in (*names, *dirs):
+            try:
+                count += os.lstat(os.path.join(at, n)).st_mtime > then + 1
+            except OSError:
+                pass
+    return count
+
+
+def note(checker, what):
+    """A person says: I looked at the list, the program works, or all work is back."""
+    checker._save(FILE, {**load(checker), what: time.time()})
 
 
 def leftovers(checker, most=8):

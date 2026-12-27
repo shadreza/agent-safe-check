@@ -21,6 +21,8 @@
 
 **The menu** starts these commands for you, and shows your last projects. It cannot close a finding, because that needs a name and a reason. It asks for a folder only, never for a password.
 
+One line has **DO THIS NOW**. It is the best step, and the cursor is on it already. The box below the list says what Enter does, before you press it. To stop the movement on the screen, set `AGENT_SAFE_STILL=1`.
+
 ## 1. Make a report
 
 ```sh

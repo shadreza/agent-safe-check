@@ -70,6 +70,7 @@ A `.env` file with public values only does not block. The tool reads each line, 
 | `checker/advice.py` | The text of the resolutions |
 | `checker/report.py` | The page and the table |
 | `checker/live.py` | The live view, and the record of the steps |
+| `checker/guide.py` | Decides the one best next step. It only thinks: it reads and writes nothing |
 | `checker/menu.py` | The terminal app, and the screen with the next step. It only starts the normal commands |
 | `checker/art.py` | The pictures of the terminal |
 | `checker/integrity.py` | The protection of the tool: hashes, and the network lock |

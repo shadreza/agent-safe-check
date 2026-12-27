@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from checker import cleancopy, core, flow, menu, report, rules
+from checker import cleancopy, core, flow, guide, menu, report, rules
 from tests import test_checker, test_fix
 from tests.test_judge import human
 
@@ -265,7 +265,7 @@ class Names(test_checker.Case):
     def test_menu_names_a_nested_history(self):
         check = dict(time=time.time(), answer="unknown", sure=1, possible=0, problems=1, groups=[], changed=False, page="x", seconds=1)
         base = dict(name="x", path="/x", git=False, leftover=False, copy=None)
-        said = lambda **k: " ".join(t for t, _ in menu.steps({**base, "check": {**check, **k}})[0])  # noqa: E731
+        said = lambda **k: " ".join(t for t, _ in guide.advise({**base, "check": {**check, **k}})["lines"])  # noqa: E731
         self.assertIn("only because this folder has no Git history", said())
         self.assertNotIn("only because", said(nested=2))
         self.assertIn("2 folders in this project have an own Git history", said(nested=2))

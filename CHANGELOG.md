@@ -1,5 +1,20 @@
 # Changes
 
+## 0.19.0, 2026-12-27
+
+**The tool now always says what to do now, and what not to do.**
+
+- **One best step.** Each screen has one line with DO THIS NOW, and the cursor is on it. Who only presses Enter gets from a new project to a copy for the agent, and later to the end.
+- **No surprise after Enter.** A box says what Enter does, if your project changes, how long it takes, and what comes then. It changes when you move the cursor.
+- **Not now, and not needed now.** These steps say why, for example: "Nothing changed after the last check."
+- **A moving picture of the way:** a cart rolls to the step of now. `AGENT_SAFE_STILL=1` stops all movement in the menu.
+- The first menu has the folder where you are, and your last projects. You do not write the path again.
+- The tool sees that the agent worked in the copy, and proposes to bring the work back. After it, it proposes to move the secrets out, then to test, then to check.
+- After a change of the project or of the tool, it does not send you to a new check before a copy, because the copy reads all files itself.
+- Repaired: after a check of a folder without Git, the text said "check again". This was wrong.
+- Repaired: if Git ignores a folder that the menu proposes to leave out, such as `tmp`, the copy stopped.
+- A test walks through all states of a project, and proves that the best steps always come to an end.
+
 ## 0.18.0, 2026-12-27
 
 **Do not give an agent a clean copy that version 0.17.0 made. Make a new one.** Attack run 15 found that a second secret in the address of a database could stay in it.

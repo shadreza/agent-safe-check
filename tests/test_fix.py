@@ -17,7 +17,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from checker import cleancopy, core, fixpage, flow, inside, integrity, live, menu, readers, report
+from checker import cleancopy, core, fixpage, flow, guide, inside, integrity, live, menu, readers, report
 from tests import test_checker
 from tests.test_checker import ROOT
 from tests.test_judge import human, key
@@ -602,7 +602,7 @@ class Fix(test_checker.Case):
         self.tool("report", str(self.repo), "--out", str(self.page))
         now = self.state()["check"]
         self.assertEqual((now["answer"], now["changed"], now["page"]), ("no", False, str(self.page)))
-        self.assertEqual(menu.steps(self.state())[1][0][2], "copy")  # the next step is the copy, not a new check
+        self.assertEqual(guide.advise(self.state())["first"], "copy")  # the next step is the copy, not a new check
         self.git("status")
         self.assertFalse(self.state()["check"]["changed"])
 
@@ -612,7 +612,7 @@ class Fix(test_checker.Case):
             self.assertFalse(self.state()["check"]["changed"], n)
             change()
             self.assertTrue(self.state()["check"]["changed"], n)
-            self.assertEqual(menu.steps(self.state())[1][0][2], "report", n)
+            self.assertEqual(guide.advise(self.state())["first"], "report" if self.state()["check"]["answer"] == "yes" else "copy", n)  # a copy reads all files again
 
     def test_changed_files_need_a_new_check(self):
         self.changed_by(lambda: self.write("new.txt", "x\n"), lambda: (self.repo / "new.txt").unlink(), lambda: self.write("README.md", "yot\n"))
@@ -634,7 +634,7 @@ class Fix(test_checker.Case):
         self.copy()
         info = self.state()
         self.assertEqual((info["copy"]["folder"], info["copy"]["changed"]), (str(self.out), False))
-        self.assertIn("start the agent in this folder", " ".join(t for t, _ in menu.steps(info)[0]))
+        self.assertEqual(guide.advise(info)["first"], "agent")
         self.write("b.txt", "x\n")
         self.assertTrue(self.state()["copy"]["changed"])
         shutil.rmtree(self.out)
@@ -704,16 +704,15 @@ class Fix(test_checker.Case):
         check = dict(time=time.time(), answer="no", sure=1, possible=0, problems=0, groups=[], changed=False, page="x", seconds=1)
         copy = dict(time=time.time(), folder="/x", changed=False, risks=0)
         base = dict(name="x", path="/x", git=True, leftover=False, check=None, copy=None)
-        first = lambda **k: menu.steps({**base, **k})[1][0][2]  # noqa: E731
+        first = lambda **k: guide.advise({**base, **k})["first"]  # noqa: E731
         self.assertEqual(first(), "report")
         self.assertEqual(first(check=check), "copy")
-        self.assertEqual(first(check={**check, "changed": True}), "report")
-        self.assertEqual(first(check={**check, "answer": "yes"}), "fix")
+        self.assertEqual(first(check={**check, "changed": True}), "copy")  # the copy reads all files again
+        self.assertEqual(first(check={**check, "changed": True, "answer": "yes"}), "report")
+        self.assertEqual(first(check={**check, "answer": "yes"}), "agent")
         self.assertEqual(first(check={**check, "answer": "unknown", "problems": 1}), "fix")
         self.assertEqual(first(check={**check, "answer": "unknown", "problems": 1}, git=False), "copy")  # only the history is missing
-        self.assertEqual(first(check=check, copy=copy), "fix")
-        for info in (base, {**base, "check": check, "copy": copy, "leftover": True}):
-            self.assertIsNone(menu.steps(info)[1][-1][2])
+        self.assertEqual(first(check=check, copy=copy), "agent")
 
     def test_name_cannot_make_a_false_mark(self):
         self.write("<section class=fixnow>.env", f"API_KEY={key()}\n")
