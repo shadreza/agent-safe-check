@@ -130,7 +130,8 @@ agent-safe bring-back PROJECT --apply    # write the good files in the project
 ```
 
 Your real values stay in their lines. Read the changes before you start the project, because the agent wrote them.
-Some files need a person first: a file that can start a program, a deleted file, and a new line with a mark. Look at them, then use `--apply --all`. In a new line with a mark, write the real value yourself, or better, read it from a setting.
+`--apply` writes only what the last list showed, so look at the list first.
+Many files need a person first: each file that is not simple source code, a deleted file, a new line with a mark, and a change beside a real value. Look at them, then use `--apply --all`. In a new line with a mark, write the real value yourself, or better, read it from a setting.
 
 ### The Fix button
 

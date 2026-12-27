@@ -122,9 +122,14 @@ def copy(a, work):
             save(page, report.copy_page(r, checker.safe_name(checker.root.name)))
     if folder:
         copies = flow.load(checker).get("copies")
-        copies = {**(copies if isinstance(copies, dict) else {}), folder: dict(base=r["base"], guide=r["guide"])}
+        copies = {**(copies if isinstance(copies, dict) else {}), folder: dict(guide=r["guide"])}
+        bringback.save_list(checker, folder, r["first"])
         parts = [round(t[2], 1) for t in work.tasks()] if isinstance(work, live.Screen) else None
-        flow.remember(checker, copies=dict(list(copies.items())[-20:]), copy=dict(parts=parts, base=r["base"], time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
+        steps = {}
+        for s in work.done:
+            row = steps.setdefault(s["key"], [s["key"], 0, 0, 0])
+            row[1:] = [row[1] + 1, row[2] + s["count"], round(row[3] + s["seconds"], 1)]
+        flow.remember(checker, copies=dict(list(copies.items())[-20:]), copy=dict(parts=parts, steps=list(steps.values()), version=doctor.VERSION, back=True, time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
     work.finish()
     work.close()
 
@@ -195,14 +200,19 @@ def back(a, work):
     data = flow.load(checker)
     folder = str(Path(a.copy).resolve()) if a.copy else (data.get("copy") or {}).get("folder")
     known = (data.get("copies") or {}).get(folder)
-    if not known or not Path(folder).is_dir():
-        raise Incomplete("There is no clean copy of this project that can come back. Version 0.15.0 or later must make it.")
-    items = bringback.plan(checker.root, folder, known["base"], known["guide"], work)
+    if not isinstance(known, dict) or not Path(folder).is_dir():
+        raise Incomplete("There is no clean copy of this project that can come back. Version 0.16.0 or later must make it.")
+    items = bringback.plan(checker.root, folder, bringback.load_list(checker, folder), str(known.get("guide")), work)
+    print_ = bringback.fingerprint(items)
+    if a.apply and data.get("shown") != print_:
+        a.apply, late = False, True
+    else:
+        late = False
+    checker._save(flow.FILE, {**flow.load(checker), "shown": print_})
     good = [i for i in items if bringback.simple(i)]
     rest = [i for i in items if not i["problem"] and i not in good]
     bad = [i for i in items if i["problem"]]
     chosen = good + rest if a.all else good
-    git = Checker(folder)
     work.finish()
     work.close()
     print(f"The work in {clean(folder)}: {len(items)} files")
@@ -210,7 +220,7 @@ def back(a, work):
         for i in items:
             if not i["problem"]:
                 print(f"\n=== {clean(i['name'])}")
-                print("\n".join(bringback.difference(folder, known["base"], i, git)))
+                print("\n".join(bringback.difference(i)))
         print()
     word = {"changed": "changed", "new": "new    ", "deleted": "deleted"}
     if good:
@@ -218,12 +228,13 @@ def back(a, work):
     if rest:
         print(f"  A person must look first: {len(rest)}")
         for i in rest:
-            why = [w for w in ("it can start a program" if i["risky"] else "", "it deletes a file" if i["what"] == "deleted" else "",
-                               f"put the real value in line {', '.join(map(str, i['lines'][:5]))}{' and more' if len(i['lines']) > 5 else ''}" if i["lines"] else "") if w]
+            why = i["why"] + ([f"a secret is in or beside line {', '.join(map(str, i['lines'][:5]))}{' and more' if len(i['lines']) > 5 else ''}. If it has a mark, put the real value there"] if i["lines"] else [])
             print(f"    {word[i['what']]}  {clean(i['name'])}: {'; '.join(why)}")
     if bad:
         print(f"  Cannot go back: {len(bad)}" + "".join(f"\n    {word[i['what']]}  {clean(i['name'])}: {i['problem']}" for i in bad))
-    if not a.apply:
+    if late:
+        print("\nNothing was written: this list is new, or it changed after you saw it. Read it, then use --apply again.")
+    elif not a.apply:
         print("\nNothing was written. " + ("See each change: --show. Write the good files in the project: --apply. Also the ones that a person looked at: --apply --all" if items else "The agent changed nothing."))
     elif chosen:
         keep = bringback.apply(checker.root, chosen)
@@ -232,7 +243,7 @@ def back(a, work):
             print(f"The old files are in {checker.safe_name(str(keep))}. They can have secrets. Delete this folder when all is good.")
     else:
         print("\nNothing was written, because no file can go back without a person.")
-    return 1 if bad or (rest and not (a.all and a.apply)) or any(i["lines"] for i in chosen if a.apply) else 0
+    return 1 if late or bad or (rest and not (a.all and a.apply)) or any(i["lines"] for i in chosen if a.apply) else 0
 
 
 def main():
@@ -274,6 +285,8 @@ def main():
     b.add_argument("--show", action="store_true", help="show each change")
     b.add_argument("--apply", action="store_true", help="write the good files in the project. The old ones go to a folder beside it")
     b.add_argument("--all", action="store_true", help="with --apply: also the files that a person must look at first")
+    m = sub.add_parser("times", help="how long did each part of the last check and copy take? Numbers only, no names")
+    m.add_argument("project")
     s = sub.add_parser("snapshot", help="record the run-later files before an agent starts")
     s.add_argument("project")
     d = sub.add_parser("decide", help="record a person's decision about one finding")
@@ -309,6 +322,9 @@ def main():
         if a.cmd == "state":
             integrity.lock_network()
             print(json.dumps(flow.state(Checker(a.project))))
+            return 0
+        if a.cmd == "times":
+            print("\n".join(flow.show_times(Checker(a.project))))
             return 0
         if a.cmd in ("clean-copy", "check", "report", "bring-back"):
             work = begin(a, big=a.cmd != "bring-back" and (a.cmd != "check" or a.at in ("join", "night")), logo=not getattr(a, "quiet_next", False))  # the menu showed the logo before
@@ -356,7 +372,7 @@ def main():
                     save(table, report.sheet(data, old))
                 c = data["counts"]
                 flow.remember(checker, check=dict(time=int(time.time()), answer=data["answer"], sure=c["sure"], possible=c["possible"], page=flow.safe_path(checker, out), mark=mark,
-                                                  seconds=round(sum(w["seconds"] for w in data["work"])), nested=len(checker.nested), steps={s["key"]: round(s["seconds"], 1) for s in work.done}, problems=len(data["problems"]), groups=[[g["title"], len(g["findings"])] for g in data["groups"]]))
+                                                  seconds=round(sum(w["seconds"] for w in data["work"])), version=doctor.VERSION, nested=len(checker.nested), steps={s["key"]: round(s["seconds"], 1) for s in work.done}, problems=len(data["problems"]), groups=[[g["title"], len(g["findings"])] for g in data["groups"]]))
                 if isinstance(work, live.Screen) and live.is_terminal(sys.stdout):
                     told = [f"{c['sure']} certain, {c['possible']} possible. {c['decided']} decided by a person, {c['notes']} notes."]
                     told += [f"{len(g['findings']):>5}  {g['title']}" for g in data["groups"]]

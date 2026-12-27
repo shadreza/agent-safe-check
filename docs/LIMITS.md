@@ -45,6 +45,10 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 15. `bring-back` does not say if the work of the agent is good or safe. A bad agent can write normal code that uses a real value in your project, for example code that reads a setting and sends it. Read each change before you start the program.
 16. `bring-back` compares files with up to 60,000 lines.
 
+17. A value that is easy to guess can be found with a mark: somebody writes many guesses in the project, and the next copy marks the right one. A random key is safe. So do not take a list of words or numbers back from an agent.
+18. In `.env`, a name of a setting, a user name, and a value with a public name such as `SITE_KEY` stay in the copy.
+19. `bring-back` keeps the old files, but `kill -9` or a full disk in the middle can leave a part of the work. Then take the old files from the folder beside the project.
+
 ## What it does not do
 
 1. **It does not test if a key works.** A test sends the key out. The owner tests or cancels it at the provider.

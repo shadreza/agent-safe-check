@@ -1,5 +1,22 @@
 # Changes
 
+## 0.16.0, 2026-12-28
+
+**Do not give an agent a clean copy that version 0.14.0 or 0.15.0 made, if the project has a `.env` file. Do not use `bring-back` of 0.15.0. Make a new copy.** Attack run 14 found 17 holes, 6 of them important. Each one is repaired or, for a small rest, written in `docs/LIMITS.md`.
+
+- **Repaired, important:** in `.env`, a password in a default such as `${NAME:-password}`, or in a comment, stayed in the copy. Now only a line that is known as public stays. The check of the project sees the first two forms too.
+- **Repaired, important, `bring-back`:** the rows of a real key could land in a text of the agent. A row comes back only behind the mark of its key.
+- **Repaired, important, `bring-back`:** the agent could put false data in the Git store of the copy, and change a file of the owner. The tool now has its own list with a hash of each file, outside the copy.
+- **Repaired, important, `bring-back`:** many files that start a program were in the list "good". Now the rule is the other way round: only a simple source file is good. Each other file needs a person, such as settings, programs, orders for AI tools, and files that are not text. A Git store never comes back.
+- A change beside a real value, or in its place, needs a person.
+- `--apply` writes only what the last list showed. If the copy changed after it, the tool shows the list again.
+- `--show` shows signs that a person cannot see, and says it if a file is not text.
+- **New:** `agent-safe times PROJECT` shows how long each part of the last check and copy took. It has numbers only, so you can share it.
+- The menu proposes to leave out `tmp`, `temp`, `.cache` and `graphify-out` folders outside of packages, and Enter accepts it. Before, Enter copied them.
+- If a file cannot be written, all files are as before. A slow comparison and a pipe in the copy do not stop the tool.
+- **Repaired, also in `report` and `check`:** an archive behind a gzip, bz2 or xz file was not read. It is now a finding.
+- Repaired: a name in `AGENT-SAFE.md` that can be an order, changed packages without a word, a key with text behind it, a `.env` in an old Japanese encoding, a password with "CA" in a list of certificates, and a damaged memory file.
+
 ## 0.15.0, 2026-12-27
 
 - **The work of an agent can come back to the project:** `agent-safe bring-back PROJECT`. A line that the agent did not change comes from the project, with its real value. So no secret is saved, and the agent never has one. It first shows a list and writes nothing. `--show` shows each change, and `--apply` writes the good files. The old files go to a folder beside the project.

@@ -645,8 +645,8 @@ class Checker:
 
     def check_zip(self, rel, data, place):
         """The scanner believes the last list of a zip. A part that is not in this list is not read."""
-        if inside.hidden_part(data):
-            self.add(self.ident("zip", rel, data), "risk", "archive-not-read", "block", "This zip file is damaged, or it has a part that is not in its list. The checker did not read all of it.", place)
+        if inside.not_read(data):
+            self.add(self.ident("zip", rel, data), "risk", "archive-not-read", "block", "This archive is damaged, or it has a part that is not in its list. The checker did not read all of it.", place)
 
     def check_content(self, rel, data):
         if rules.is_secret_file(rel) and rules.is_settings_file(rel):

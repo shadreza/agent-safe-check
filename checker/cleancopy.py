@@ -7,7 +7,8 @@ The full checker decides if the copy is clean.
    A project without Git has no version, so take its files as they are now. Folders such as node_modules stay out.
 3. Leave out the secret files. A settings file with public values only can stay.
 4. Replace each found value with a mark, such as REDACTED_TACEDRATEC. One value has the same mark in all files and in all copies,
-   so an agent sees which places use the same key. The mark comes from the value and a random key on this computer. Nobody can go back from it. Check each file that changed, and repeat this until nothing is found.
+   so an agent sees which places use the same key. The mark comes from the value and a random key on this computer. Nobody can go back from it.
+   But a value that is easy to guess can be found: a person writes many guesses in the project, and the next copy marks the right one. docs/LIMITS.md says it. Check each file that changed, and repeat this until nothing is found.
    A file with the same name and the same bytes as in step 1, and without a finding, is not read again here.
 5. Search all files and names for each value, also in other written forms. If one is there, or a check did not run, delete the copy.
    With leave_out, a file that cannot be cleaned is left out, and then all is checked again.
@@ -134,20 +135,50 @@ def mark_of(key, value):
 def settings_form(data, key):
     """A settings file (.env) with all its names, so that an agent knows which settings the program needs. Each value that is not public is a mark.
     The number of lines stays. Returns (data, {mark: name}), or None if it is not text."""
-    text = judge.text_of(data)
-    if text is None or b"\0" in data:
+    for code in ("utf-8", "euc_jp", "cp932"):  # the copy has the same encoding, or the work cannot come back
+        try:
+            text = data.decode(code)
+            if text.encode(code) == data and b"\0" not in data:
+                break
+        except UnicodeError:
+            pass
+    else:
         return None
     lines, marks = text.split("\n"), {}
     for n, line in enumerate(lines):
-        if not judge.check_settings(line):
+        if public_line(line):
             continue
         m = SETTING.match(line)
+        if m and COMMENT_BEHIND.search(m.group(3)) and public_line(kept := m.group(1) + COMMENT_BEHIND.sub("", m.group(3))):
+            comment = COMMENT_BEHIND.search(m.group(3)).group()  # a public value with a comment that nobody can judge
+            mark = mark_of(key, comment.strip())
+            lines[n], marks[mark] = f"{kept} # {mark}" + ("\r" if line.endswith("\r") else ""), "a comment in a settings file"
+            continue
         good = m and not any(judge.random_text(w, 12) or judge.invented(w) for w in re.split(r"[^A-Za-z0-9]+", m.group(2)))
         value = re.sub(r"\s+#\s.*$", "", m.group(3)).strip().strip("\"'") if good else line.strip()
         mark = mark_of(key, value)
-        lines[n] = (m.group(1) if good else "# ") + mark + ("\r" if line.endswith("\r") else "")
+        lines[n] = (m.group(1).replace("\r", "") if good else "# ") + mark + ("\r" if line.endswith("\r") else "")
         marks[mark] = m.group(2) if good else "a line of a settings file"
-    return "\n".join(lines).encode("utf-8", "surrogatepass"), marks
+    return "\n".join(lines).encode(code), marks
+
+
+COMMENT_BEHIND = re.compile(r"\s+#.*$")
+CALM = re.compile(r"\s*#[#\sA-Za-z,.'()-]*")  # a comment with words only
+SPEAKS = re.compile(judge.PASSWORD_WORD + "|" + judge.SHORT_WORD + "|" + judge.KEY_WORD + "|" + judge.ACCESS_WORD, re.I)
+
+
+def public_line(line):
+    """Can this line of a settings file stay? This is stricter than the check, because the full file was left out before. What is not known as public is a mark."""
+    line = line.removesuffix("\r")
+    if not line.strip() or CALM.fullmatch(line) and not SPEAKS.search(line):
+        return True
+    m = SETTING.match(line)
+    if not m or judge.check_settings(line) or COMMENT_BEHIND.search(m.group(3)):
+        return False
+    value = m.group(3).strip().strip("\"'")
+    if not value and re.fullmatch(r"[a-z]+\d+", m.group(2)):
+        return False  # a password alone on a line, with a "=" at its end
+    return not re.search(r"\$\{[^}]*[:=?+-]", value) and not re.search(r":(?!//|\d{1,5}(?:/|$))", value)
 
 
 SETTING = re.compile(r"(\s{0,20}#{0,5}\s{0,20}(?:export\s{1,5})?([A-Za-z_][\w.:/@-]{0,80})\s{0,20}=\s{0,20})(.*)$")
@@ -290,6 +321,11 @@ class Finder:
                 seen.update(self.wanted.intersection(some[:len(some) // 4 * 4].cast("I")))
             out.update(w for n in seen if n in self.starts for w, second in self.starts[n] if second in seen and w not in out and self.raws[w] in piece)
         return out
+
+
+def plain_name(name):
+    """A name for the page that the agent must read. A name with other signs can be a sentence with an order."""
+    return name if re.fullmatch(r"[A-Za-z0-9_./@\[\]-]{1,120}", name) and all(len(p) <= 60 for p in name.split("/")) else "(a name with other signs)"
 
 
 def guide_text(places, kinds, left_out):
@@ -470,13 +506,13 @@ def real_names(root, checker, place):
     return real.get(place, [])
 
 
-def git(root, *args):
+def git(root, *args, seconds=600):
     env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TEMPLATE_DIR": "", "PATH": integrity.safe_path()}
     # With many files, Git starts a clean-up in the background after a commit. It deletes files while our last check reads them.
     quiet = ["-c", "gc.auto=0", "-c", "maintenance.auto=false"]
     try:
         run = subprocess.run(["git", *quiet, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false",
-                              "-c", "core.safecrlf=false", *args], cwd=root, env=env, capture_output=True, timeout=600)
+                              "-c", "core.safecrlf=false", *args], cwd=root, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=seconds)
     except subprocess.TimeoutExpired:
         raise Incomplete("Git needed too much time.") from None
     if run.returncode:
@@ -637,7 +673,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
                     continue
                 data = form[0]
                 settings.append(name)
-                kinds.update({m: f"the setting {source.hide(clean(n))}" for m, n in form[1].items()})
+                kinds.update({m: f"the setting {n}" if re.fullmatch(r"[A-Za-z0-9_]{1,60}", n) and source.hide(n) == n else "a line of a settings file" for m, n in form[1].items()})
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
@@ -666,8 +702,8 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
                 if path.is_file() and not advice.VENDOR.search(name):
                     for n, line in enumerate(path.read_bytes().split(b"\n"), 1):
                         for m in judge.MARK.findall(line.decode("latin-1")):
-                            places.setdefault(m, []).append(f"{shown(name)}:{n}")
-            (root / page).write_text(guide_text(places, kinds, [shown(n) for n in left_out]), encoding="utf-8")
+                            places.setdefault(m, []).append(f"{plain_name(shown(name))}:{n}")
+            (root / page).write_text(guide_text(places, kinds, sorted({plain_name(shown(n)) for n in left_out})), encoding="utf-8")
         page = next(n for n in (GUIDE, *(f"AGENT-SAFE-{i}.md" for i in range(2, 1000))) if not os.path.lexists(root / n))
         seen = []
 
@@ -758,7 +794,12 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
         else:
             raise Incomplete("A secret is still in the copy, so the copy was deleted.")
         work.doing("Write the lists for the result")
-        base = git(root, "rev-parse", "HEAD").decode().strip()
+        first = {}  # {name: [ID in Git, SHA-256]}, so that the work can come back without trust in the copy
+        for row in git(root, "ls-tree", "-r", "-z", "--full-tree", "HEAD").split(b"\0"):
+            if row:
+                info, name = row.split(b"\t", 1)
+                name = os.fsdecode(name)
+                first[name] = [info.split()[2].decode(), (checker.checked.get(name) or hashlib.sha256((root / name).read_bytes()).digest()).hex()]
         os.rename(root, final)
         kept = {}  # each value that stays, wherever a check found it: in the history, in a commit message or in a file that is not in the copy
         if stay | narrow:
@@ -768,7 +809,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
             for fid, v in checker.value_of.items():  # the place that looks like a secret says more than the first one
                 kept.update({v: (file, line) for file, line in checker.lines_of.get(fid, ())[:1] if v in kept and line and (final / file).is_file()})
         decided = sum(1 for f in result["findings"] if f["kind"] == "secret" and f["severity"] == "block" and not f["blocks"])
-        return dict(base=base, guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=decided,
+        return dict(first=first, guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=decided,
                     dirty=[shown(n) for n in dirty], large=[shown(n) for n in large], not_copied=[shown(n) for n in not_copied],
                     history=[shown(n) for n in history], closed=[shown(n) for n in opaque], closed_stay=not leave_out, not_text=not_text,
                     nested=[] if has_git else [shown(clean(n)) for n in source.nested],

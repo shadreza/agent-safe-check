@@ -288,8 +288,22 @@ class Run13(test_checker.Case):
     def test_menu_asks_for_folders(self):
         self.write("app/tmp/a.txt", "x\n")
         self.write("app/src/b.txt", "x\n")
+        self.write("app/src/Cache/b.php", "x\n")  # code
+        self.write("vendor/x/tmp/b.php", "x\n")
         self.assertEqual(self.state()["leftovers"], [["app/tmp", 1]])
         base = dict(copy=None, leftovers=[["app/tmp", 1]])
-        for info, text, words in ((base, "", []), (base, "app/tmp, --out=/x", ["--without=app/tmp", "--without=--out=/x"]), ({**base, "copy": {"without": ["a"]}}, "", ["--without=a"]), ({**base, "copy": {"without": ["a"]}}, "-", [])):
+        for info, text, words in ((base, "", ["--without=app/tmp"]), ({**base, "leftovers": []}, "", []), (base, "-", []), (base, "app/tmp, --out=/x", ["--without=app/tmp", "--without=--out=/x"]), ({**base, "copy": {"without": ["a"]}}, "", ["--without=a", "--without=app/tmp"]), ({**base, "copy": {"without": ["a"]}}, "-", [])):
             with mock.patch("builtins.input", lambda _, text=text: text), mock.patch("builtins.print"):
                 self.assertEqual(menu.ask_without(info), words)
+
+    def test_times_have_no_names(self):
+        value = self.secret("very-special.py")
+        self.commit("x")
+        self.assertIn("no check", self.tool("times", str(self.repo)).stdout)
+        self.tool("report", str(self.repo), "--out", str(Path(self.tmp.name) / "r.html"))
+        self.copy("--leave-out")
+        said = self.tool("times", str(self.repo)).stdout
+        for text in ("Last check, version 0.", "Last clean copy, version 0.", "Search the copy", "The files now"):
+            self.assertIn(text, said)
+        for text in (value, "very-special", "repo", self.tmp.name):
+            self.assertNotIn(text, said)

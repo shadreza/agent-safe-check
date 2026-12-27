@@ -797,6 +797,14 @@ def check_settings(text):
                 unknown.append((n, "(a line)"))
             continue
         name, value = m.group(1), re.sub(r"\s+#\s.*$", "", m.group(2)).strip().strip("\"'")
+        behind = re.search(r"\s+#\s(.*)$", m.group(2))
+        if behind and any(invented(w) or random_text(w, 12) for w in words(behind.group(1))):
+            unknown.append((n, name))  # DEBUG=true  # the password
+            continue
+        default = re.search(r"\$\{\w{1,80}:?[-=?+]([^}]{1,300})", value)
+        if default and not re.search(PUBLIC_NAME + "$", name, re.I) and (re.search(SECRET_WORD, name, re.I) or invented(default.group(1)) or random_text(default.group(1), 12)):
+            unknown.append((n, name))  # ${NAME:-the password}
+            continue
         if not value or PLACEHOLDER.search(value) and re.search(r"\w", value) or re.fullmatch(r"(?i)true|false|null|none|yes|no|on|off|\d{1,5}", value) and not re.search(SECRET_WORD, name, re.I):
             continue
         if KNOWN_KEY.match(value) or len(value) > 300:

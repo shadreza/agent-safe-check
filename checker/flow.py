@@ -18,11 +18,11 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import core, integrity
+from . import advice, core, integrity, live
 
 PROGRAM = Path(__file__).resolve().parent.parent / "agent-safe"
 FILE = "last.json"
-LEFTOVERS = {"tmp", "temp", "cache", ".cache", "logs", "backup", "backups", "coverage", "graphify-out"}
+LEFTOVERS = {"tmp", "temp", ".cache", "graphify-out"}  # in small letters only: "Cache" is often a folder with code
 PORT = 47600  # the first port for the page, if the browser is on a different computer
 
 
@@ -72,8 +72,8 @@ def _mark(checker):
 def load(checker):
     try:
         data = json.loads((checker.state / FILE).read_text())
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        return {k: v for k, v in data.items() if k not in ("check", "copy", "copies") or isinstance(v, dict)} if isinstance(data, dict) else {}
+    except (OSError, ValueError, RecursionError):
         return {}
 
 
@@ -96,6 +96,26 @@ def times(checker, copy=False):
     if isinstance(parts, list) and len(parts) == 4 and all(map(good, parts)):
         return parts
     return []
+
+
+def show_times(checker):
+    """The times of the last check and the last copy, for a person who asks why it is slow. Numbers and our own words only, so it can be shared."""
+    data = load(checker)
+    out = []
+    for key, title in (("check", "Last check"), ("copy", "Last clean copy")):
+        d = data.get(key)
+        if not d:
+            continue
+        good = lambda x: isinstance(x, (int, float))  # noqa: E731
+        out.append(f"{title}, version {re.sub(r'[^0-9.]', '', str(d.get('version', ''))) or 'not known'}: {live.clock(d['seconds']) if good(d.get('seconds')) else 'not known'}")
+        if key == "copy" and isinstance(d.get("parts"), list) and len(d["parts"]) == len(live.PARTS) and all(map(good, d["parts"])):
+            out += [f"  part {n}  {name:<34}{live.clock(s)}" for n, (name, s) in enumerate(zip(live.PARTS, d["parts"]), 1)]
+        steps = d.get("steps")
+        rows = steps if isinstance(steps, list) else [[k, 1, 0, s] for k, s in steps.items()] if isinstance(steps, dict) else []
+        for row in rows:
+            if isinstance(row, list) and len(row) == 4 and row[0] in live.STEPS and all(map(good, row[1:])):
+                out.append(f"  {live.STEPS[row[0]][0]:<34}{live.clock(row[3]):>8}   {row[1]} times" + (f", {row[2]:,} things" if row[2] else ""))
+    return out or ["There is no check of this project yet."]
 
 
 def safe_path(checker, path):
@@ -123,17 +143,17 @@ def state(checker):
     return dict(name=checker.safe_name(checker.root.name), path=checker.safe_name(str(checker.root)), git=bool(checker.git_dir()), leftover=leftover, leftovers=leftovers(checker), check=data["check"], copy=data["copy"])
 
 
-def leftovers(checker, most=4):
+def leftovers(checker, most=8):
     """(folder, number of files) of folders that an agent often does not need. Only by their name, so a person must decide."""
     out = []
     for folder, dirs, _ in os.walk(checker.root):
-        for d in [d for d in dirs if d.lower() in LEFTOVERS and not (Path(folder) / d).is_symlink()]:
+        for d in [d for d in dirs if d in LEFTOVERS and not (Path(folder) / d).is_symlink()]:
             dirs.remove(d)
             path = os.path.join(folder, d)
             name, count = os.path.relpath(path, checker.root), sum(len(n) for _, _, n in os.walk(path))
             if count and "," not in name and checker.hide(core.clean(name)) == name:
                 out.append((count, name))
-        dirs[:] = [d for d in dirs if d not in core.SKIP_DIRS]
+        dirs[:] = [d for d in dirs if d not in core.SKIP_DIRS and not advice.VENDOR.search(f"{d}/")]
     return [(name, count) for count, name in sorted(out, reverse=True)[:most]]
 
 

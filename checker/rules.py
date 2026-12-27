@@ -38,7 +38,11 @@ WATCHED_NAMES = (
     ".nvmrc", "SKILL.md", "CLAUDE.local.md", ".aider*", ".envrc.*", "*.pyc",
     "GEMINI.md", ".cursorrules", ".clinerules", ".windsurfrules", "CLAUDE.md", "AGENTS.md", ".gitleaks*", ".betterleaks*",
 )
-WATCHED_DIRS = (".claude", ".codex", ".cursor", ".vscode", ".idea", ".husky", ".githooks",
+WATCHED_LOWER = (  # in small letters
+    ".devcontainer.json", ".user.ini", ".htaccess", ".pnp.cjs", ".pnp.loader.mjs", "usercustomize.py", "*lefthook*.y*ml", ".justfile", "justfile", "taskfile*.y*ml", "tasks.py", "fabfile.py", "podman-compose*.y*ml",
+    "*.config.mts", "*.config.cts", "phpunit.xml*", "phpstan.neon*", ".drone.yml", ".woodpecker.y*ml", "buildspec*.y*ml", "composer.lock", "gemfile.lock", "go.mod", ".goosehints", ".roorules", "*.mdc", "agent.md", "agents.md", "claude*.md",
+    "makefile", "rakefile", "vagrantfile", "jenkinsfile", "procfile", "package.json")
+WATCHED_DIRS = (".gitea", ".forgejo", ".gitlab", ".buildkite", ".woodpecker", ".amazonq", ".junie", ".trae", ".claude", ".codex", ".cursor", ".vscode", ".idea", ".husky", ".githooks",
                 ".devcontainer", ".github", ".circleci", ".cargo", ".gemini", ".yarn", ".mvn", "hooks", ".continue", ".roo", ".windsurf", ".zed", ".kiro", ".run", ".opencode", ".clinerules", ".agents", ".bundle")
 
 
@@ -59,7 +63,7 @@ PUBLIC_BLOCK = re.compile(r"-----BEGIN ((?:RSA |EC )?PUBLIC KEY|CERTIFICATE|X509
 
 FINGERPRINT = re.compile(r"(?m)^#+ (?:MD5|SHA1|SHA256) Fingerprint: ([0-9a-fA-F:]{47,95})[ \t\r]*$")
 BUNDLE_HASH = re.compile(r"(?m)^## SHA256: [0-9a-f]{64}[ \t\r]*$")
-AUTHORITY = re.compile(r"[A-Za-z]{0,20}(?:Root|CA)[A-Za-z]{0,20}\d{0,4}")  # RootCA11
+AUTHORITY = re.compile(r"[A-Za-z]{0,20}RootCA\d{0,4}|CA\d{0,3}|Root\d{0,4}")  # RootCA11
 
 
 def only_names(text, rest):
@@ -96,7 +100,7 @@ def is_settings_file(path):
 
 def is_watched(path):
     parts = path.split("/")
-    return match(parts[-1], WATCHED_NAMES) or any(p in WATCHED_DIRS for p in parts[:-1])
+    return match(parts[-1], WATCHED_NAMES) or match(parts[-1].lower(), WATCHED_LOWER) or any(p in WATCHED_DIRS for p in parts[:-1])
 
 
 HOST_PATH = r"""["']?(?:/|~|\.\./|\$\{?(?:HOME|PWD))"""

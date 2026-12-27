@@ -113,7 +113,9 @@ The mark comes from the value and a random key on your computer (HMAC-SHA-256). 
 
 1. A line that the agent did not change comes from your project, with the real value.
 2. A line that the agent wrote comes from the copy. A mark in it stays a mark, because the agent could write a line that sends the value away. You put the value there.
-3. If a file of the project changed after the copy, the tool does not write it. A new key in a marked line is no problem: it stays.
+3. Only a simple source file, such as `.php`, `.js` or `.md`, goes back alone. A person must look at each other file, and at each change beside a real value.
+4. The tool has its own hash of each file of the copy, because the agent can change the Git store of the copy.
+5. If a file of the project changed after the copy, the tool does not write it. A new key in a marked line is no problem: it stays.
 
 **The agent cannot run a program that needs a real key.** Give the program false or development values, outside the project of the agent.
 

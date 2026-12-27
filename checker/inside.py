@@ -65,6 +65,26 @@ def hidden_part(data):
     return False
 
 
+def unpack(kind, data, limit):
+    """All streams of a bz2, xz or lzma file. Python does not say if something stands behind the last one."""
+    out, size, magic = [], 0, data[:3]
+    while data:
+        one = bz2.BZ2Decompressor() if kind is bz2.BZ2File else lzma.LZMADecompressor()
+        out.append(one.decompress(data, limit - size + 1))
+        size += len(out[-1])
+        if size > limit or not one.eof:
+            raise Closed
+        data = one.unused_data.lstrip(b"\0")
+        if data and not data.startswith(magic):
+            raise Closed
+    return b"".join(out)
+
+
+def not_read(data):
+    """Does a scanner see one archive only, and a second one is hidden behind it?"""
+    return hidden_part(data) or data.startswith(tuple(m for m, _ in STREAMS)) and is_zip(data)
+
+
 def parts(data, depth=0, room=None):
     """(name, content) of each part of an archive, also of an archive in it. Nothing for a normal file."""
     room = room if room is not None else [MOST]
@@ -81,7 +101,10 @@ def parts(data, depth=0, room=None):
         kind = next((k for magic, k in STREAMS if data.startswith(magic)), None)
         found = []
         if kind:
-            found = [("", take(kind(io.BytesIO(data))))]
+            if is_zip(data):
+                raise Closed
+            content = unpack(kind, data, min(PART, room[0])) if kind in (bz2.BZ2File, lzma.LZMAFile) else None
+            found = [("", take(io.BytesIO(content) if content is not None else kind(io.BytesIO(data))))]
         elif data.startswith(b"!<arch>\n"):  # a .deb package, or a library of a compiler
             at = 8
             while at + 60 <= len(data):

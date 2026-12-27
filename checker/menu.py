@@ -167,14 +167,22 @@ def wait(screen, text, work):
 
 
 def ask_without(info):
-    """Which folders does the agent not need? Returns the words for the command. Enter: none, or the same as last time."""
+    """Which folders does the agent not need? Returns the words for the command. Enter takes the list that is shown."""
     last = (info["copy"] or {}).get("without") or []
-    print("  Are there folders that the agent does not need? They stay out of the copy. Fewer files are safer and faster.")
-    for name, count in info.get("leftovers") or []:
-        print(f"    {clean(name)}  ({count:,} files)")
-    print("  Write their paths with a comma between them. " + (f"Enter: the same as last time ({clean(', '.join(last))}). A minus sign: none" if last else "Enter: none"))
+    found = [(n, c) for n, c in info.get("leftovers") or [] if n not in last]
+    usual = [*last, *(n for n, _ in found)]
+    print("  Folders that the agent does not need stay out of the copy. Fewer files are safer and faster, and other scanners do not stop at old build files.")
+    if usual:
+        print("  These will stay out:")
+        for name in last:
+            print(f"    {clean(name)}  (as last time)")
+        for name, count in found:
+            print(f"    {clean(name)}  ({count:,} files)")
+        print("  Enter: leave these out. A minus sign: copy all. Or write other paths, with a comma between them")
+    else:
+        print("  Write their paths with a comma between them. Enter: none")
     text = input("  Leave out: ").strip()
-    folders = last if not text else [] if text == "-" else [t.strip() for t in text.split(",") if t.strip()]
+    folders = usual if not text else [] if text == "-" else [t.strip() for t in text.split(",") if t.strip()]
     print()
     return [f"--without={f}" for f in folders]
 
@@ -218,7 +226,7 @@ def steps(info):
                 lines.append((f"All lists of the copy: {copy['page']}", "2"))
             lines.append(("Next: start the agent in this folder, in a sandbox. " + ("But first a person must read the files and names that the copy listed." if copy.get("risks") else ""), "1"))
             choices = [("Make a new copy", new[1], "copy") if c is new else c for c in sorted(choices, key=lambda c: c is new)]
-    if copy and copy.get("base"):
+    if copy and copy.get("back"):
         lines.append(("When the agent is ready: bring its work back. The real values stay in their lines.", "2"))
         choices = [*choices, ("Bring the work back", "Look at what the agent did, then write it in the project", "back")]
     if check and check["answer"] in ("no", "unknown") and check["sure"]:
