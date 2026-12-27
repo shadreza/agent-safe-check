@@ -142,17 +142,128 @@ class Move(test_checker.Case):
         self.assertEqual((self.repo / "late.py").read_text(), "import os\nsmtp_password = os.environ['DB_PASSWORD']\n")
         self.assertEqual({*json.loads((self.vault() / "values.json").read_text())}, {"DB_PASSWORD", "SLACK_TOKEN"})
 
-    def test_env_file_of_a_container(self):
-        self.write("docker-compose.yml", "services:\n  a:\n    image: x\n    env_file: .env\n")
+    SETTINGS = """APP_NAME=shop
+APP_KEY=base64:{a}=
+APP_DEBUG=true
+DB_HOST=db
+DB_PASSWORD='{b}'
+DATABASE_URL=mysql://shop:${{DB_PASSWORD}}@${{DB_HOST}}/shop
+MAIL_FROM="Shop <mail@shop.example>"
+SLACK_TOKEN={c}  # the bot
+TOKEN_EXPIRE_MINUTES=60
+EMPTY_KEY=
+# OLD_PASSWORD={b}
+ESCAPED_SECRET="a\\nb{b}"
+"""
+
+    def containers(self):
+        """A project that gives its settings files to docker compose, in all forms."""
+        self.values = []  # the vault has the values, and docker compose shows them
+        text = self.SETTINGS.format(a=secrets.token_hex(21), b=self.pw, c=self.key)
+        self.write("repos/api/.env.dev", text)
+        self.write("repos/api/.env.test", f"DB_PASSWORD=other{self.pw}\nAPP_ENV=test\n")
+        self.write("repos/api/public.env", "APP_ENV=dev\nDB_HOST=db\n")
+        self.write("repos/api/docker-compose.yml", """services:
+  app:
+    image: x
+    env_file: .env.dev  # the settings
+    environment:
+      ROLE: app
+  worker:
+    image: x
+    env_file:
+      # first the public ones
+      - public.env
+      - ./.env.dev
+      - .env.test
+    command: ["work"]
+  test:
+    image: x
+    env_file:
+    - path: .env.test
+      required: true
+    - path: "public.env"
+""")
+        self.write("deploy/dev.yaml", "services:\n  one:\n    image: x\n    env_file: ../repos/api/.env.dev\n")
+
+    def config(self, file, *before):
+        run = subprocess.run([*before, "docker", "compose", "-f", str(self.repo / file), "config", "--format", "json"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return {n: s.get("environment") for n, s in json.loads(run.stdout)["services"].items()}
+
+    @unittest.skipUnless(shutil.which("docker"), "no docker")
+    def test_containers_get_the_same_settings(self):
+        self.containers()
+        before, files = self.all(), ("repos/api/docker-compose.yml", "deploy/dev.yaml")
+        old = [self.config(f) for f in files]
+        self.assertEqual(old[0]["app"]["SLACK_TOKEN"], self.key)
         run = self.tool("move-out", str(self.repo))
-        self.assertIn("env_file", run.stdout)
+        self.assertNotIn(".env.dev:", run.stdout)  # no line for a person
+        self.assertIn("2 settings files go to docker compose", run.stdout)
+        self.assertEqual(self.all(), before)
         self.tool("move-out", str(self.repo), "--apply")
-        self.assertEqual(self.all()[".env"], self.before[".env"])
+        now = self.all()
+        for value in (self.pw, self.key):
+            for name in ("repos/api/.env.dev", "repos/api/.env.test"):
+                self.assertNotIn(value.encode(), now[name])
+        for line in (b"APP_NAME=shop\n", b"DB_HOST=db\n", b"TOKEN_EXPIRE_MINUTES=60\n", b"EMPTY_KEY=\n"):
+            self.assertIn(line, now["repos/api/.env.dev"])
+        self.assertEqual(now["repos/api/public.env"], before["repos/api/public.env"])
+        self.assertIn(b"env_file:\n      - .env.dev\n      - \"${SECRETS_DIR:?", now["repos/api/docker-compose.yml"])
+        start = [str(test_checker.ROOT / "agent-safe"), "run", str(self.repo), "--"]
+        self.assertEqual([self.config(f, *start) for f in files], old)
+        bare = subprocess.run(["docker", "compose", "-f", str(self.repo / files[0]), "config"], env=self.env, capture_output=True, text=True)
+        self.assertIn("start it with agent-safe run", bare.stderr)
+        for p in (self.vault() / "env").iterdir():
+            self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.vault() / "env").stat().st_mode & 0o777, 0o700)
+        self.write("repos/api/.env.dev", (self.repo / "repos/api/.env.dev").read_text() + f"NEW_TOKEN=xoxb-{'4' * 11}-{'5' * 12}-{secrets.token_hex(12)}\n")  # a second move
+        self.tool("move-out", str(self.repo))
+        self.tool("move-out", str(self.repo), "--apply")
+        self.assertEqual((self.repo / files[0]).read_text().count("SECRETS_DIR"), now["repos/api/docker-compose.yml"].decode().count("SECRETS_DIR"))
+        new = self.config(files[0], *start)
+        self.assertRegex(new["app"].pop("NEW_TOKEN"), "^xoxb-4")
+        new["worker"].pop("NEW_TOKEN")
+        self.assertEqual(new, old[0])
+
+    def test_undo_of_containers(self):
+        self.containers()
+        before = self.all()
+        self.tool("move-out", str(self.repo))
+        self.tool("move-out", str(self.repo), "--apply")
+        self.assertNotEqual(self.all(), before)
+        self.tool("move-out", str(self.repo), "--undo")
+        self.assertEqual(self.all(), before)
+
+    def test_env_file_that_is_not_clear(self):
+        for form in ("env_file: [.env]", "env_file: .env.${STAGE}", "env_file: *files"):
+            self.write("docker-compose.yml", f"services:\n  a:\n    image: x\n    {form}\n")
+            run = self.tool("move-out", str(self.repo))
+            self.assertIn("in a form that this tool cannot read", run.stdout, form)
+            self.tool("move-out", str(self.repo), "--apply")
+            self.assertEqual(self.all()[".env"], self.before[".env"])
+            self.tool("move-out", str(self.repo), "--undo")
+
+    def test_value_with_more_than_one_line_stays(self):
+        self.values = []
+        text = f'DB_PASSWORD={self.pw}\nSIGN_KEY="first line\nTOKEN={self.key}\nlast"\n'
+        self.write(".env", text)
+        self.write("docker-compose.yml", "services:\n  a:\n    image: x\n    env_file: .env\n")
+        self.assertIn("more than one line", self.tool("move-out", str(self.repo)).stdout)
+        self.tool("move-out", str(self.repo), "--apply")
+        self.assertEqual((self.repo / ".env").read_text(), text)
+
+    def test_document_gets_the_name(self):
+        self.values = []
+        self.write("docs/setup.md", f"Use the token {self.key} here.\nAnd new-password is a normal word.\n")
+        self.tool("move-out", str(self.repo))
+        self.tool("move-out", str(self.repo), "--apply")
+        self.assertEqual((self.repo / "docs/setup.md").read_text(), "Use the token <SLACK_TOKEN> here.\nAnd new-password is a normal word.\n")
 
     def test_failed_write_leaves_the_project(self):
         with mock.patch.dict(os.environ, self.env):
             checker = core.Checker(self.repo)
-            items, wanted, _, _ = moveout.plan(checker, {})
+            items, wanted, *_ = moveout.plan(checker, {})
             real, calls = moveout.bringback.write, []
 
             def write(*a):

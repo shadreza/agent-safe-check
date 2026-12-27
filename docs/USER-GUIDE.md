@@ -84,6 +84,9 @@ agent-safe move-out PROJECT --undo       # put the files back
 4. **Make new keys at the provider.** The old ones still work, and they are in the Git history. Put the new ones in `values.json` in the vault.
 5. On a server, give the program the same variables in the normal way of the server. For PHP-FPM, that is `env[NAME]` in the pool, because PHP-FPM deletes the variables by default.
 
+**Docker Compose with `env_file`:** the secret lines of the settings file go to a second file in the folder `env` of the vault, and the compose file reads both files. Start it with `agent-safe run PROJECT -- docker compose up`.
+Each person of the team, and each server, needs an own folder with these files, and the variable `SECRETS_DIR` with its path. Give the files to them in a secure way, not in Git and not in a chat.
+
 **Who can read the vault?** Only your user, and so also an agent that runs as your user without a sandbox. To stop this, give the vault to root:
 
 ```sh

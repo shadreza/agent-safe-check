@@ -236,7 +236,7 @@ class Names:
 
     def exact(self, name, value):
         """The name is fixed, as in .env. False if it has a different value already."""
-        if DANGEROUS.match(name) or not re.fullmatch(r"[A-Za-z_]\w{0,80}", name, re.A) or self.value.get(name, value) != value:
+        if name == FOLDER or DANGEROUS.match(name) or not re.fullmatch(r"[A-Za-z_]\w{0,80}", name, re.A) or self.value.get(name, value) != value:
             return False
         self.value[name] = value
         self.of.setdefault(value, name)
@@ -345,9 +345,12 @@ def change_rows(kind, data, wanted, names, rule_of):
     return "\n".join(rows).encode("utf-8"), done, not_done
 
 
-def change_settings(data, names, blocked):
-    """A .env file. Each value that is not public goes to the vault. The public lines stay, so the program still finds its file."""
-    rows, done, not_done = data.decode("utf-8").split("\n"), set(), {}
+def change_settings(data, names, blocked, to_file=False):
+    """A .env file. Each value that is not public goes to the vault. The public lines stay, so the program still finds its file.
+    `to_file`: docker compose gives this file to a container. Then the lines go to a second file in the vault, exactly as they are. Returns also these lines."""
+    rows, done, not_done, moved = data.decode("utf-8").split("\n"), set(), {}, []
+    if to_file and any((m := cleancopy.SETTING.match(r)) and not r.lstrip().startswith("#") and m.group(3).strip()[:1] in ("'", '"') and not re.match(r"""\s*(?:'[^']*'|"(?:[^"\\]|\\.)*")\s*(?:#.*)?$""", m.group(3).rstrip("\r")) for r in rows):
+        to_file, blocked = False, "a value in this file has more than one line, so the lines cannot be moved one by one"
     for n, row in enumerate(rows, 1):
         row = row.removesuffix("\r")
         if cleancopy.public_line(row):
@@ -362,20 +365,85 @@ def change_settings(data, names, blocked):
         raw = m.group(3).strip() if m else ""
         quoted = re.fullmatch(r"(['\"])([^'\"\\]*)\1(?:\s+#.*)?", raw)
         value = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", raw)
+        clear = good and value and "$" not in value and (quoted or not re.search(r"['\"\\]", value))
         if blocked:
             not_done[n] = blocked
-        elif not good or not value or "$" in value or not quoted and re.search(r"['\"\\]", value):
+        elif to_file and good and re.fullmatch(r"\w+", m.group(2), re.A):
+            if clear:
+                names.exact(m.group(2), value)  # so that the code can use the same name. A second file can have a different value: its container gets it from its own file
+            moved.append(row)
+            rows[n - 1] = f"# {m.group(2)}: in the vault, see env_file in the compose file" + tail
+            done.add(n)
+        elif not clear:
             not_done[n] = "the form of this line is not clear"
         elif not names.exact(m.group(2), value):
             not_done[n] = "a different file has the same name with a different value, or the system uses this name"
         else:
             rows[n - 1] = f"# {m.group(2)}: agent-safe moved it out of the project" + tail
             done.add(n)
-    return "\n".join(rows).encode("utf-8"), done, not_done
+    return "\n".join(rows).encode("utf-8"), done, not_done, moved
+
+
+FOLDER = "SECRETS_DIR"  # docker compose finds the files of the vault with this variable
+UNCLEAR = re.compile(r"[\[\]{}*&$|>]")
+
+
+def env_files(text, folder, vault):
+    """The env_file entries of a compose file. Behind each file of `vault` ({file: name in the vault}), its second file is added.
+    Returns (new text, the files that it names, is something not clear)."""
+    rows, out, named, n, unclear = text.split("\n"), [], set(), 0, False
+    bare = lambda s: re.sub(r"\s+#.*$", "", s).strip().strip("\"'")  # noqa: E731
+    entry = lambda name: '"${' + FOLDER + ":?start it with agent-safe run}/" + name + '"'  # noqa: E731
+
+    def file_of(path):
+        nonlocal unclear
+        if not path or UNCLEAR.search(path):
+            unclear = True
+            return None
+        rel = os.path.normpath(os.path.join(folder, path))
+        named.add(rel)
+        return vault.get(rel)
+    while n < len(rows):
+        row = rows[n]
+        m = re.match(r"^(\s*)(-\s+)?env_file:(.*)$", row.rstrip("\r"))
+        if not m:
+            out.append(row)
+            n += 1
+            continue
+        end = "\r" if row.endswith("\r") else ""
+        pad, one = m.group(1) + " " * len(m.group(2) or ""), bare(m.group(3))
+        if m.group(2) or "\t" in m.group(1):
+            unclear = True
+        if one:
+            name = file_of(one)
+            out += [row] if not name else [f"{pad}env_file:{end}", f"{pad}  - {one}{end}", f"{pad}  - {entry(name)}{end}"]
+            n += 1
+            continue
+        out.append(row)
+        n += 1
+        while n < len(rows):
+            item = re.match(r"^(\s*)-\s+(.*)$", rows[n].rstrip("\r"))
+            if not rows[n].strip() or rows[n].lstrip().startswith("#"):
+                out.append(rows[n])
+                n += 1
+                continue
+            if not item or len(item.group(1)) < len(pad):
+                break
+            block, deep = [rows[n]], len(item.group(1))
+            n += 1
+            while n < len(rows) and rows[n].strip() and len(rows[n]) - len(rows[n].lstrip()) > deep:
+                block.append(rows[n])
+                n += 1
+            long = re.match(r"path:\s*(.*)$", item.group(2))
+            name = file_of(bare(long.group(1) if long else item.group(2)))
+            out += block
+            if name and entry(name) not in text:
+                out.append(f"{item.group(1)}- " + ("path: " if long else "") + entry(name) + end)
+    return "\n".join(out), named, unclear
 
 
 def plan(checker, known, possible=False):
-    """Read the project and make the plan. Nothing is written. Returns (items to write, names, places for a person, places in packages)."""
+    """Read the project and make the plan. Nothing is written. Returns (items to write, names, places for a person, places in packages, {name in the vault: lines of a settings file})."""
     result = checker.run("room")
     if result["verdict"] == "incomplete":
         raise Incomplete("The check of the project did not run fully. Run agent-safe report, and read the reason.")
@@ -392,11 +460,15 @@ def plan(checker, known, possible=False):
     wide = {v for v in wanted_in if len(v) >= 8 and not cleancopy.common(v) and not judge.is_weak(v)}  # these are looked for in each file
     files = {clean(rel): rel for p in checker.files() if not p.is_symlink() and p.is_file() for rel in [p.relative_to(checker.root).as_posix()]}
     ours = {c: r for c, r in files.items() if not advice.VENDOR.search(r) and ".git" not in r.split("/")}
-    compose = [r for r in ours.values() if COMPOSE.search(r)]
-    blocked = ""
-    for r in compose:
-        if b"env_file" in (read(checker, r) or b""):
-            blocked = "docker compose gives this file to a container (env_file). Add the name to \"environment:\" there first"
+    compose = {}  # {compose file: its text}, also if it has a different name
+    for r in ours.values():
+        if r.lower().endswith((".yml", ".yaml")) and (data := read(checker, r)) and (COMPOSE.search(r) or re.search(rb"(?m)^\s*(?:-\s+)?env_file:", data)):
+            compose[r] = data.decode("utf-8")
+    given, unclear, vault, envs = set(), False, {}, {}
+    for r, text in compose.items():
+        _, named, strange = env_files(text, os.path.dirname(r), {})
+        given, unclear = given | named, unclear or strange
+    blocked = "a compose file has an env_file in a form that this tool cannot read. Write it as a list of files" if unclear else ""
     items, person = [], []
 
     def one(shown, rel, work):
@@ -418,13 +490,29 @@ def plan(checker, known, possible=False):
         end = rel.lower().rpartition(".")[2]
         wanted = {v: None if v in wide else where.get(shown, set()) for v, where in wanted_in.items() if v in wide or shown in where}
         if rules.is_settings_file(rel) and not SAMPLE.search(rel):
-            one(shown, rel, lambda d: change_settings(d, names, blocked))
+            def settings(d, rel=rel):
+                *out, moved = change_settings(d, names, blocked, rel in given)
+                if moved:
+                    safe = re.sub(r"[^A-Za-z0-9.]+", "_", rel) if not any(v in rel for v in wanted_in) else "settings"
+                    vault[rel] = f"{safe[-60:]}-{checker.ident('env', rel)[:8]}.env"
+                    envs[vault[rel]] = "".join(f"{row}\n" for row in moved)
+                return out
+            one(shown, rel, settings)
         elif end in KIND and wanted:
             one(shown, rel, lambda d, k=KIND[end], r=rel, w=wanted: change_code(k, r, d, w, names, rule_of, finder.near))
-        elif wanted and (COMPOSE.search(rel) or end in ("sh", "bash")):
-            one(shown, rel, lambda d, k="compose" if COMPOSE.search(rel) else "sh", w=wanted: change_rows(k, d, w, names, rule_of))
+        elif rel in compose:  # the settings files are first in the order, so `vault` is complete here
+            def both(d, w=wanted, rel=rel):
+                new, done, not_done = change_rows("compose", d, w, names, rule_of)
+                return env_files(new.decode("utf-8"), os.path.dirname(rel), vault)[0].encode("utf-8"), done, not_done
+            one(shown, rel, both)
+        elif wanted and end in ("sh", "bash"):
+            one(shown, rel, lambda d, w=wanted: change_rows("sh", d, w, names, rule_of))
+        elif wanted and end in ("md", "txt", "rst"):
+            one(shown, rel, lambda d, w=wanted: change_document(d, w, names, rule_of))
     # A value can also be in a comment or in a file of a different type. No finding names each of these places.
-    finder, new_of, told = cleancopy.Finder({v.encode("utf-8", "surrogatepass") for v in wide}), {i["name"]: i["data"] for i in items}, {(f, n) for f, n, _ in person}
+    # A normal word, such as "new-password", is in many files for other reasons. So only texts that look like a secret count here.
+    strong = {v for v in wide if judge.random_text(v, 10) or judge.invented(v)}
+    finder, new_of, told = cleancopy.Finder({v.encode("utf-8", "surrogatepass") for v in strong}), {i["name"]: i["data"] for i in items}, {(f, n) for f, n, _ in person}
     for shown, rel in order:
         data = new_of.get(rel) or read(checker, rel)
         if not data or not finder.near(data):
@@ -444,7 +532,7 @@ def plan(checker, known, possible=False):
         else:
             packages += len(rows)
     used = {n for i in items for n in names.value if n not in known or n.encode() in i["data"]}
-    return items, {n: names.value[n] for n in names.value if n in used or n in known}, sorted(set(person), key=lambda x: (x[0], x[1] or 0)), packages
+    return items, {n: names.value[n] for n in names.value if n in used or n in known}, sorted(set(person), key=lambda x: (x[0], x[1] or 0)), packages, envs
 
 
 def read(checker, rel):
@@ -457,6 +545,17 @@ def read(checker, rel):
         return data
     except (OSError, UnicodeError):
         return None
+
+
+def change_document(data, wanted, names, rule_of):
+    """In a text for people, the name of the variable takes the place of the value."""
+    rows, done = data.decode("utf-8").split("\n"), set()
+    for value in sorted((v for v in wanted if judge.random_text(v, 10) or judge.invented(v)), key=len, reverse=True):
+        for n, row in enumerate(rows, 1):
+            if value in row and (wanted[value] is None or n in wanted[value]):
+                rows[n - 1] = row.replace(value, f"<{names.give(value, wish_of(row, row.index(value)), rule_of.get(value, ''))}>")
+                done.add(n)
+    return "\n".join(rows).encode("utf-8"), done, {}
 
 
 def fingerprint(items):
@@ -489,7 +588,7 @@ def save(place, name, data):
     fd, new = tempfile.mkstemp(dir=place, prefix=".new-")  # only this user can read it
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=1)
+            f.write(data if isinstance(data, str) else json.dumps(data, indent=1))
             f.flush()
             os.fsync(f.fileno())
         os.replace(new, place / name)
@@ -498,7 +597,7 @@ def save(place, name, data):
         raise
 
 
-def apply(checker, items, wanted):
+def apply(checker, items, wanted, envs=None):
     """First the vault, then the project. The old files go into the vault."""
     place = folder(checker)
     if place.resolve().is_relative_to(checker.root):
@@ -506,6 +605,9 @@ def apply(checker, items, wanted):
     if (place / "locked").exists():
         raise Incomplete("The vault of this project is locked. A person must open it first.")
     save(place, "values.json", {**values(place), **wanted})
+    for name, lines in (envs or {}).items():
+        old = (place / "env" / name).read_text("utf-8") if (place / "env" / name).is_file() else ""
+        save(place / "env", name, old + lines)
     keep = bringback.apply(checker.root, items)
     old = place / f"before-{secrets.token_hex(4)}"
     shutil.move(str(keep), old)
@@ -541,9 +643,11 @@ def run(checker, command):
     if (place / "locked").exists():
         raise Incomplete("The vault is locked. Start the program with the command that the lock showed.")
     known = values(place)
-    if not known:
+    if not known and not (place / "env").is_dir():
         raise Incomplete("The vault has no values for this project. Run agent-safe move-out first.")
     env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_SAFE_")}
+    if (place / "env").is_dir():
+        known = {**known, FOLDER: str(place / "env")}
     os.chdir(checker.root)
     try:
         os.execvpe(command[0], command, {**env, **known})
