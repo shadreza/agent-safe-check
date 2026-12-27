@@ -1,5 +1,18 @@
 # Changes
 
+## 0.13.0, 2026-12-27
+
+A clean copy of a very large real project showed these faults.
+
+- **The names of classes, functions and variables stay in a clean copy.** A name such as `ApiV1beta1PageToken` can look like a secret. Before, the tool blanked it in all files, and left out each file with this name. That broke packages. Now it stays if it is only a possible secret, it is made of words, and the code declares it. The command lists each one, and the answer is NOT YET, because a person must look at them.
+- A password that is also the name of a library, such as `password = "libssh2"`, is blanked only in the lines where the tool found it.
+- **The search is much faster** with thousands of values and with large files. Later searches look for new values, and in the files that changed.
+- **A second last check reads only the bytes that the first one did not read.** Each file of the finished copy is still read in the commit.
+- **The terminal shows a short result.** All lists are on a page in `~/agent-safe-reports`. A program, and the page with the Fix button, still get all lines.
+- Files of the project and files of packages are in two lists, because a package can be installed again.
+- A list of public certificate authorities, such as `cacert.pem`, is not a secret file. It stays in the copy. A file with a private key or other text in it is still a secret file.
+- **Repaired:** the menu said that only the Git history of the folder was missing, also if folders inside the project have their own Git history. It now says that nobody checked these.
+
 ## 0.12.1, 2026-12-27
 
 - **The clean copy is much faster.** After the first full check, a round reads only the files that changed. The blanking and the search use all readers. A test project with 6,000 files needs 15 seconds, before 43, with the same result. The last check still reads each file of the copy.

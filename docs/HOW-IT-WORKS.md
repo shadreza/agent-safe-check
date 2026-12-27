@@ -83,7 +83,7 @@ It uses the Python standard library only. The scanner is the one outside part. I
 After a check, the tool saves the answer, the time, the place of the report, and a mark: one hash of the names, sizes and times of the files, and of the commits.
 If the mark is different later, something changed. The mark cannot say what changed. No secret value is saved, so the clean copy always reads the project again.
 
-## Why the clean copy is quick now
+## How the clean copy works, and why it is quick
 
 The project never changes. The tool writes a new folder, and blanks the secrets there.
 
@@ -91,6 +91,11 @@ The project never changes. The tool writes a new folder, and blanks the secrets 
 2. Write the copy, and blank the values in all files.
 3. Read only the files that changed, or that had a finding. Repeat until nothing is found.
 4. Search the full copy for each value, then read the full commit one time as the last check.
+
+If the last check finds something, the tool repairs it and checks again. This next check reads only the bytes that no last check read before.
+
+A text that only looks like a secret stays if it is made of words and the code declares it as a class, function or variable. To blank such a name breaks the program. The command lists each one.
+A certain secret never stays because of its name.
 
 Before version 0.12.1, step 3 read all files in each round. A file is left out only if its name and its bytes (SHA-256) are the same as in a check that found nothing in it.
 

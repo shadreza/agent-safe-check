@@ -35,7 +35,9 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 
 8. A password in an archive or an office document, if the tool does not find the same password in a normal file. It searches archives for known key shapes and for the values that it already found.
 9. A known value in a different form, such as octal, base32 or cut over two lines. Text in a PDF file or a picture.
-10. A clean copy of a folder without Git: the old history of a repository inside this folder is not read. This history does not go into the copy.
+10. A clean copy of a folder without Git: the old history of a repository inside this folder is not read. This history does not go into the copy. Check each such folder as its own project.
+11. A clean copy keeps a text that only looks like a secret, if the code declares it as the name of a class, function or variable. If a person used a real password as such a name, it stays. The command lists each of these texts.
+12. A password that is also the name of a library, such as `libssh2`, is blanked only in the lines where the tool found it. This needs a declaration in the code, and the name in 20 or more files.
 
 ## What it does not do
 

@@ -97,34 +97,62 @@ def copy(a, work):
     if team:
         os.environ["AGENT_SAFE_TEAM_KEY"] = team  # the first checker removes it, and the copy needs it
     mark = flow.mark(checker)  # before the copy: a change during the work must count as a change
+    begin_ = time.monotonic()
     r = cleancopy.make(a.project, a.out, a.ref, work, a.leave_out)
+    seconds = round(time.monotonic() - begin_)
     checker.values = r.pop("values")
     folder = flow.safe_path(checker, r.pop("place"))
+    page = None
+    if live.is_terminal(sys.stdout):  # thousands of lines push the answer out of a terminal, so all lists go to a page
+        name = re.sub(r"[^A-Za-z0-9-]+", "-", checker.safe_name(checker.root.name)).strip("-")[:40] or "project"
+        page = Path.home() / "agent-safe-reports" / f"{name}-copy-{checker.ident('report', checker.root)[:6]}.html"
+        if page.resolve().is_relative_to(checker.root):
+            page = None
+        else:
+            page.parent.mkdir(mode=0o700, exist_ok=True)
+            save(page, report.copy_page(r, checker.safe_name(checker.root.name)))
     if folder:
-        flow.remember(checker, copy=dict(time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"])))
+        flow.remember(checker, copy=dict(time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, page=flow.safe_path(checker, page) if page else None))
     work.close()
+
+    def listed(lines, most=5):
+        """All lines for a program or the page with the button. A person in a terminal gets the first ones, and the page."""
+        lines = list(lines)
+        some = lines[:most] if page and len(lines) > most + 1 else lines
+        return "".join(f"\n    {n}" for n in some) + (f"\n    and {len(lines) - len(some):,} more, on the page" if len(some) < len(lines) else "")
     print(f"Clean copy of {r['commit'] or 'the files on the disk'}: {r['folder']}")
-    print(f"  Left out: {len(r['left_out'])} secret files" + "".join(f"\n    {n}" for n in r["left_out"]))
+    print(f"  Left out: {len(r['left_out'])} secret files" + listed(r["left_out"]))
     for names, what in ((r["dirty"], "files that cannot be cleaned"), (r["history"], "files with the old history of Git or a similar tool. The tool did not read it"),
                         ([] if r["closed_stay"] else r["closed"], "archives that the tool cannot read fully, or that have old history"), (r["large"], "files larger than 100 MB. The tool cannot read them"), (r["not_copied"], "folders with packages. Install them again in the copy")):
         if names:
-            print(f"  Left out: {len(names)} {what}" + "".join(f"\n    {n}" for n in names))
+            print(f"  Left out: {len(names)} {what}" + listed(names))
     if r["skipped"]:
         print(f"  Left out: {r['skipped']} links, submodules, or files of a Git store")
     if r["nested"]:
-        print(f"  Not read: the old history of {len(r['nested'])} repositories in the project. It is not in the copy" + "".join(f"\n    {n}" for n in r["nested"]))
+        print(f"  Not read: the old history of {len(r['nested'])} repositories in the project. It is not in the copy" + listed(r["nested"]))
     if r["closed_stay"] and r["closed"]:
-        print(f"  IN THE COPY, but the tool cannot read them fully: {len(r['closed'])} archives. A person must examine them, or use --leave-out" + "".join(f"\n    {n}" for n in r["closed"]))
+        print(f"  IN THE COPY, but the tool cannot read them fully: {len(r['closed'])} archives. A person must examine them, or use --leave-out" + listed(r["closed"]))
     if r["not_text"]:
         print(f"  In the copy: {r['not_text']} files that are not text, such as pictures and PDF files. The tool can miss a secret in them")
-    print(f"  Blanked: {sum(r['blanked'].values())} values. Examine these files, because the code can need a change:" + "".join(f"\n    {n} ({c})" for n, c in sorted(r["blanked"].items())))
+    ours, packages = report.blanked_parts(r["blanked"])
+    print(f"  Blanked: {sum(c for _, c in ours):,} values in {len(ours):,} files of the project. Examine these files, because the code can need a change:" + listed(f"{n} ({c})" for n, c in ours))
+    if packages:
+        print(f"  Blanked: {sum(c for _, c in packages):,} values in {len(packages):,} files of packages (code of other people). If a package does not work, install it again in the copy:" + listed(f"{n} ({c})" for n, c in packages))
     if r["decided"]:
         print(f"  Not blanked: {r['decided']} values, because a person decided about them")
     print("  The keys still work. Cancel them at the provider.")
-    if r["risks"]:
-        print("\nNOT YET: the copy has no found secret, but a person must read these files first:")
+    if r["names"]:
+        print(f"  Not blanked: {len(r['names']):,} texts that look like a secret, but the code uses them as the name of a class, function or variable. A person must look at them:"
+              + listed(n + (f":{line}" if line else "") for n, line in r["names"]))
+    if page:
+        print(f"\nAll lists: {checker.safe_name(str(page))}")
+    if r["risks"] or r["names"]:
+        print("\nNOT YET: the copy has no certain secret, but a person must read " + ("these files first:" if r["risks"] else "the places of these names first."))
+        by = {}
         for file, message in r["risks"]:
-            print(f"    {file}: {message}")
+            by.setdefault(message, []).append(file)
+        for message, files in by.items():
+            print(f"  {message}" + listed(sorted(files)))
         return 1
     print("\nThe checker found no open issue in the copy. Use it in the agent room, because no checker finds each secret.")
     return 0
@@ -238,7 +266,7 @@ def main():
                     save(table, report.sheet(data, old))
                 c = data["counts"]
                 flow.remember(checker, check=dict(time=int(time.time()), answer=data["answer"], sure=c["sure"], possible=c["possible"], page=flow.safe_path(checker, out), mark=mark,
-                                                  seconds=round(sum(w["seconds"] for w in data["work"])), problems=len(data["problems"]), groups=[[g["title"], len(g["findings"])] for g in data["groups"]]))
+                                                  seconds=round(sum(w["seconds"] for w in data["work"])), nested=len(checker.nested), problems=len(data["problems"]), groups=[[g["title"], len(g["findings"])] for g in data["groups"]]))
                 if isinstance(work, live.Screen) and live.is_terminal(sys.stdout):
                     told = [f"{c['sure']} certain, {c['possible']} possible. {c['decided']} decided by a person, {c['notes']} notes."]
                     told += [f"{len(g['findings']):>5}  {g['title']}" for g in data["groups"]]

@@ -177,13 +177,18 @@ def steps(info):
             choices = [see, test, new]
         else:
             lines.append(("Nothing changed after this check. You do not need a new one.", "32"))
-            if only_no_git:
+            if only_no_git and not check.get("nested"):
                 lines.append(("It is NOT KNOWN only because this folder has no Git history. The findings are correct.", "2"))
             choices = [see, new, test] if check["answer"] == "yes" else [new, see, test]
+    if check and check.get("nested"):
+        n = check["nested"]
+        lines.append((f"{n:,} folder{'s' if n > 1 else ''} in this project {'have' if n > 1 else 'has'} an own Git history. This check did not read it, and it can have old secrets. Check each one as its own project. The report names them.", "33"))
     if copy:
         lines += [("", None), (f"Clean copy: {copy['folder']}", "1"), (f"Made {flow.ago(copy['time'])}. " + ("The project or the tool changed after it." if copy["changed"] else "It is up to date."), "33" if copy["changed"] else "32")]
         if not copy["changed"]:
-            lines.append(("Next: start the agent in this folder, in a sandbox. " + ("But first a person must read the files that the copy named." if copy.get("risks") else ""), "1"))
+            if copy.get("page"):
+                lines.append((f"All lists of the copy: {copy['page']}", "2"))
+            lines.append(("Next: start the agent in this folder, in a sandbox. " + ("But first a person must read the files and names that the copy listed." if copy.get("risks") else ""), "1"))
             choices = [("Make a new copy", new[1], "copy") if c is new else c for c in sorted(choices, key=lambda c: c is new)]
     if check and check["answer"] in ("no", "unknown") and check["sure"]:
         lines.append(("The keys in the report still work. Cancel them at the provider. A copy does not do this.", "1;31"))
@@ -232,8 +237,8 @@ def project(screen, folder):
         if choice == "report":
             start(["report", folder, "--quiet-next"])
         elif choice == "copy":
-            seconds = (info["check"] or {}).get("seconds")
-            print(screen.paint("  Your project does not change. The tool works on a new copy" + (f". One check needed {live.clock(seconds)}, and in our test a copy needed 3 to 4 times as long" if seconds else "") + ". Ctrl-C stops it, and leaves nothing.", "2"))
+            seconds, last = (info["check"] or {}).get("seconds"), (info["copy"] or {}).get("seconds")
+            print(screen.paint("  Your project does not change. The tool works on a new copy" + (f". The last copy needed {live.clock(last)}" if last else f". One check needed {live.clock(seconds)}. A copy needs about 3 to 6 times as long" if seconds else "") + ". Ctrl-C stops it, and leaves nothing.", "2"))
             if start(["clean-copy", folder, "--out", str(flow.free_name(Path(folder))), "--leave-out"]) < 0:
                 print("  The program was killed. A folder .agent-safe-copy-... can still be beside the project, with secrets in it. Delete it.")
         else:

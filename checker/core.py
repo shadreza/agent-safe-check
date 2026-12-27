@@ -96,6 +96,7 @@ class Checker:
         self.labels = []  # places of texts that were put aside
         self.quiet = set()  # their values: not secrets, but the report must not show them
         self.settings = {}  # for each old settings file: True if all its versions have public values only
+        self.public = {}  # for each old .pem or .key file: True if all its versions have public keys or certificates only
         self.read_time = 0
         self.value_of = {}
         self.nested = []
@@ -111,6 +112,9 @@ class Checker:
         self.checked = {}  # {file: hash of the bytes that were read}, so that a clean copy does not read the same bytes again
         self.flagged = set()  # files with a secret finding, also a decided one
         self.known_good = {}  # like `checked`, from an earlier check: the reader and the scanner leave out a file with exactly these bytes
+        self.lines_of = {}  # {ID: [(file, line)]}, for a clean copy only: a file name can have a secret in it
+        self.read_old = {}  # like `checked`, for the old versions of files
+        self.known_old = {}  # like `known_good`, for the old versions. A clean copy uses it: its commit has one version of each file
         self.only = None  # the names of the files to read, or None for all
         self.listed = {}  # value in a long list: the ID of the list
 
@@ -445,6 +449,7 @@ class Checker:
                 weight += int(size) * len(names[oid])
             else:
                 self.settings.update(dict.fromkeys(names[oid], False))
+                self.public.update(dict.fromkeys(names[oid], False))
                 name, meta = next(iter(names[oid].items()))
                 self.add(self.ident("large-old", oid), "risk", "large-file-not-read", "block",
                          "An old version of this file is larger than 100 MB, so the checker did not read it.", dict(file=clean(name), **meta))
@@ -463,7 +468,13 @@ class Checker:
                     for name, meta in names[oid.decode()].items():
                         if rules.is_secret_file(name) and rules.is_settings_file(name):
                             self.settings[name] = self.settings.get(name, True) and not self.unknown_settings(data)
-                        self.read(name, data, meta, mark)
+                        elif rules.is_secret_file(name):
+                            self.public[name] = self.public.get(name, True) and rules.is_public_key(name, data.decode("latin-1"))
+                        self.read_old[name] = hashlib.sha256(data).digest()
+                        if self.known_old.get(name) == self.read_old[name]:
+                            self.work.tick(1, len(data))
+                        else:
+                            self.read(name, data, meta, mark)
                     if b"\0" in data or rules.starts_like_binary(data):
                         yield f"{name} (old version)", data
         self.scan_items(blobs(), read=False)
@@ -560,7 +571,7 @@ class Checker:
             elif token and rules.is_secret_file(token) and self.settings.get(token):
                 self.add(self.ident("history-settings", token), "secret-file-history", "settings-file", "note", MESSAGES["settings"],
                          dict(file=clean(token), commit=meta[0][:12], date=meta[1], author=clean(meta[2])))
-            elif token and rules.is_secret_file(token):
+            elif token and rules.is_secret_file(token) and not self.public.get(token):
                 self.add(self.ident("history-file", token), "secret-file-history", "secret-file-in-history",
                          "block", "A secret file is in the Git history. Cancel its keys.",
                          dict(file=clean(token), commit=meta[0][:12], date=meta[1], author=clean(meta[2])))
@@ -1064,6 +1075,7 @@ class Checker:
             item["owner"] = clean(d["owner"]) if valid else None
             item["blocks"] = item["severity"] == "block" and not valid
         self._save("known.json", known)
+        self.lines_of = {fid: [(p["file"], p.get("line")) for p in item["places"]] for fid, item in self.found.items()}  # before a name is hidden
         for item in self.found.values():
             item["places"].sort(key=lambda p: (bool(p.get("commit")), p.get("date") or "", p["file"], p.get("line") or 0, p.get("commit") or ""))
             item["places"] = self.hide(item["places"])

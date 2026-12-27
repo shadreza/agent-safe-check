@@ -13,10 +13,14 @@ The full checker decides if the copy is clean.
 6. Make a new Git repository with one commit, and check the copy again. This check reads all files in the commit.
 
 A value with a decision of a person stays, and the command says how many.
+A text that only looks like a secret, and that the code declares as the name of a class, function or variable, stays too.
+To blank such a name breaks the program in thousands of files. The command names each one, because a person must look at it.
 The project is only read. No value is printed or saved.
 A clean copy does not cancel a key. The old key still works until a person cancels it at the provider.
 """
 import base64
+import collections
+import functools
 import hashlib
 import html
 import json
@@ -126,31 +130,108 @@ def forms(value):
     return out
 
 
+NAME = re.compile(r"(?:x?\$|\^)?((?:\w+::)*(\w+))(?:-|\.\d)?", re.A)
+SHORT_NAME = re.compile(r"[a-z]{4,}\d{1,3}")  # libssh2, error500
+MANY_FILES = 20
+# The name of a class can be longer: "ListItems" is a part of "class ApiV1ListItemsResponse". The last one is PHP: use A\B as Name;
+DECLARED = (rb"\b(?:class|interface|trait)\s+\w{0,100}%s|(?:\b(?:enum|struct|function|func|fn|def|define)\s+|(?<!\w)\$|->|::)%s\b|\b%s\("
+            rb"|\buse\s+[\w\\]{1,200}\s+as\s+%s;")
+
+
+def name_in(value):
+    """The name in a text that has the shape of a name in code, or None: Rfc4122FieldsInterface, $adminService-, Salsa20::createKey.
+    It is made of words. A random text changes often between small letters, large letters and digits."""
+    m = NAME.fullmatch(value)
+    if not m or len(value) > 160 or judge.KNOWN_KEY.match(value):
+        return None
+    name = m.group(2)
+    pieces = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", name)
+    return name if pieces and len(name) >= 5 and not name.isdigit() and len(name) >= 2.5 * len(pieces) and max((len(p) for p in pieces if p.isdigit()), default=0) <= 5 else None
+
+
+def names_some(names, root, wanted):
+    """{name: [does the code declare it, number of files that have it]}. Only a program counts, not a document or a settings file."""
+    out = {}
+    finder = Finder([w.encode() for w in wanted])
+    patterns = {w.encode(): re.compile(DECLARED.replace(b"%s", w.encode())) for w in wanted}
+    for rel in names:
+        data = (root / rel).read_bytes()
+        code = judge.kind_of(rel) == "code"
+        for w in finder.near(data):
+            row = out.setdefault(w.decode(), [False, 0])
+            row[1] += 1
+            at = data.find(w) if code and not row[0] else -1
+            while at >= 0 and not row[0]:  # look near the name only. A pattern over a large file is slow
+                row[0] = bool(patterns[w].search(data[max(0, at - 330):at + len(w) + 2]))
+                at = data.find(w, at + len(w))
+    return out
+
+
+def program_names(root, checker, values, work=None):
+    """Two sets of the values that are names in the code of this project.
+    stay: a possible secret only. It is not blanked.
+    narrow: a certain secret with the name of a library or a page, such as password = "libssh2". It is blanked only where it was found."""
+    wanted = {}
+    for fid, v in checker.value_of.items():
+        item = checker.found.get(checker.listed.get(fid, fid))
+        if v in values and item and (name := name_in(v)) and (not item["sure"] and item["rule"].startswith(("text-", "random-list")) or item["sure"] and SHORT_NAME.fullmatch(v)):
+            wanted[v] = name, item["sure"]
+    if not wanted:
+        return set(), set()
+    seen = {}
+    for part in spread(work, names_some, [p.relative_to(root).as_posix() for p in files_of(root)], root, sorted({n for n, _ in wanted.values()})):
+        for name, (declared, files) in part.items():
+            row = seen.setdefault(name, [False, 0])
+            seen[name] = [row[0] or declared, row[1] + files]
+    stay = {v for v, (name, sure) in wanted.items() if not sure and seen.get(name, [False])[0]}
+    return stay, {v for v, (name, sure) in wanted.items() if sure and seen.get(name, [False])[0] and seen[name][1] >= MANY_FILES}
+
+
 class Finder:
-    """Which of many texts can be in a file? It reads the file one time, and looks at the first letters of each text only.
-    To look for each text in each file takes hours in a large project. The caller must look for the full text."""
+    """Which of many texts are in a file? It reads the file one time, and looks at two groups of four letters of each text.
+    Many keys of one provider start with the same letters. So it takes the groups that the fewest other texts have.
+    It reads a large file in pieces, because a large file has almost each group somewhere. Two pieces share enough letters, so a text at the cut is not missed.
+    To look for each text in each file takes hours in a large project."""
     SIZE = 4
+    PIECE = 200_000
 
     def __init__(self, words):
         self.words, self.starts = list(words), {}
+        self.raws, places, count = {}, {}, collections.Counter()
         for w in self.words:
-            raw = self.raw(w)
+            raw = self.raws[w] = self.raw(w)
             if len(raw) < self.SIZE:
                 raise ValueError("too short")  # it would be missed, so stop
-            self.starts.setdefault(int.from_bytes(raw[:4], sys.byteorder), []).append(w)
+            last = len(raw) - self.SIZE
+            places[w] = {raw[at:at + self.SIZE] for at in {last * n // 11 for n in range(12)}}
+            count.update(places[w])
+        self.cost = {four: n + 50 * four.isalpha() + 50 * (len(set(four)) < 3) for four, n in count.items()}  # normal words have letters only
+        for w, some in places.items():
+            best = sorted(some, key=lambda four: (self.cost[four], four))
+            first, second = (int.from_bytes(four, sys.byteorder) for four in (best[0], best[min(1, len(best) - 1)]))
+            self.starts.setdefault(first, []).append((w, second))
+        self.cost = None
+        self.wanted = frozenset(self.starts) | {second for some in self.starts.values() for _, second in some}
+        self.longest = max(map(len, self.raws.values()), default=0)
 
     @staticmethod
     def raw(text):
         return text if isinstance(text, bytes) else text.encode("utf-8", "surrogatepass")
 
     def near(self, text):
-        if len(self.words) * (300 + len(text) / 4) < 40 * len(text):  # nanoseconds. For a few texts, the direct way is faster
-            return {w for w in self.words if w in text}
-        data, seen, wanted = memoryview(self.raw(text)), set(), set(self.starts)
-        for at in range(self.SIZE):  # four bytes are one number. Compare all numbers that start at 0, 4, 8, then at 1, 5, 9, and so on
-            part = data[at:]
-            seen |= wanted.intersection(part[:len(part) // 4 * 4].cast("I"))  # one after the other, so that a large file does not fill the memory
-        return {w for n in seen for w in self.starts[n]}
+        """The texts that are in this text."""
+        data = self.raw(text)
+        if len(self.words) * (300 + len(data) / 4) < 40 * len(data):  # nanoseconds. For a few texts, the direct way is faster
+            return {w for w, raw in self.raws.items() if raw in data}
+        out, step = set(), max(self.PIECE, 4 * self.longest)
+        for begin in range(0, max(1, len(data)), step):
+            piece = data[begin:begin + step + self.longest]
+            part, seen = memoryview(piece), set()
+            for at in range(self.SIZE):  # four bytes are one number. Compare all numbers that start at 0, 4, 8, then at 1, 5, 9, and so on
+                some = part[at:]
+                seen.update(self.wanted.intersection(some[:len(some) // 4 * 4].cast("I")))
+            out.update(w for n in seen if n in self.starts for w, second in self.starts[n] if second in seen and w not in out and self.raws[w] in piece)
+        return out
 
 
 def files_of(root):
@@ -169,16 +250,24 @@ def spread(work, function, names, *args):
             work.tick(len(names))
 
 
-def blank(root, checker, values, new=None, again=(), work=None):
+@functools.lru_cache(2)
+def table_of(values):
+    """{form: replacement} and its finder. Each reader makes it one time for the same values, because it is slow for thousands of them."""
+    table = {f: r for v in values for f, r in forms(v).items()}
+    return table, Finder(table)
+
+
+def blank(root, checker, values, new=None, again=(), work=None, narrow=frozenset()):
     """Replace each value. Returns {file: number of places}.
     With `new`, only these values are replaced in all files, and all values in the files of `again`: the old ones are not in the other files."""
     own_line = {}
     for fid, v in checker.value_of.items():
-        if v in values and common(v) and fid in checker.found:
-            for p in checker.found[fid]["places"]:
-                own_line.setdefault(p["file"], []).append((p.get("line"), v))
+        if (v in narrow or v in values and common(v)) and fid in checker.found:
+            for file, line in checker.lines_of.get(fid, ()):
+                own_line.setdefault(file.removesuffix(" (old version)"), []).append((line, v))
     names = [p.relative_to(root).as_posix() for p in files_of(root)]
-    changed = {}
+    changed, values = {}, values - narrow
+    new = None if new is None else new - narrow
     for some, wanted in (names, values if new is None else new), ([n for n in names if n in again], values):
         if some and (wanted or own_line):
             for result in spread(work, blank_some, some, root, wanted, own_line):
@@ -189,8 +278,7 @@ def blank(root, checker, values, new=None, again=(), work=None):
 
 def blank_some(names, root, values, own_line):
     changed = {}
-    table = {f: r for v in values if not common(v) for f, r in forms(v).items()}
-    finder = Finder(table)
+    table, finder = table_of(frozenset(v for v in values if not common(v)))
     for rel in names:
         path = root / rel
         old = data = path.read_bytes()
@@ -216,22 +304,28 @@ def blank_some(names, root, values, own_line):
     return changed
 
 
-def left(root, values, work=None):
+def left(root, values, work=None, names=None):
     """Two lists: the files that still have a value, in their content, in their name or in an archive, and the archives that cannot be read.
-    It also reads escapes such as %40 and \\u0040."""
+    It also reads escapes such as %40 and \\u0040. `names`: only these files."""
     bad, closed = [], []
-    for some_bad, some_closed in spread(work, left_some, [p.relative_to(root).as_posix() for p in files_of(root)], root, values):
+    names = [n for p in files_of(root) if (n := p.relative_to(root).as_posix()) and (names is None or n in names)]
+    if not names:
+        return bad, closed
+    for some_bad, some_closed in spread(work, left_some, names, root, values):
         bad += some_bad
         closed += some_closed
     return sorted(bad), sorted(closed)
 
 
-def left_some(names, root, values):
-    values = [v for v in values if not common(v)]
+@functools.lru_cache(4)
+def finders_of(values):
     known = Finder({f for v in values for f in forms(v) if len(f) >= 8})
-    texts = Finder(values)
     short = {v.encode(): v for v in values if v.isascii() and len(v) < 8}
-    both = Finder({*known.words, *short})
+    return known, Finder(values), short, Finder({*known.words, *short})
+
+
+def left_some(names, root, values):
+    known, texts, short, both = finders_of(frozenset(v for v in values if not common(v)))
 
     def is_in(v, view):
         return v in view if len(v) >= 8 else bool(re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", view))
@@ -359,18 +453,36 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
 
     def shown(name):
         """A name for the terminal, without a secret, also if the secret has a different form, such as %40 for @."""
-        size = len(source.values) + len(values)
+        size = len(source.values - stay) + len(values) + len(stay)
         if ready[0] != size:
             ready[0] = size
-            source.quiet |= {f.decode("utf-8", "ignore") for v in values for f in forms(v) if len(f) >= 8 and b"\0" not in f}
+            source.values -= stay
+            source.quiet -= stay
+            source.quiet |= {f.decode("utf-8", "ignore") for v in values - narrow for f in forms(v) if len(f) >= 8 and b"\0" not in f}
             source.prepare_hiding()
         return source.hide(clean(name))
     hidden = Path(tempfile.mkdtemp(prefix=PREFIX, dir=final.parent))  # only this user can read it
     states = []
+    stay, narrow = set(), set()  # names in the code of the project, see program_names()
+    proved = {}  # {file: hash} of the files that a last check read in the commit, with no secret finding
+
+    def fresh(checker):
+        """The open values that are new. A name in the code is not one of them."""
+        new = open_values(checker) - values - stay - narrow
+        names, some = program_names(root, checker, new, work)
+        stay.update(names)
+        narrow.update(some)
+        return new - names
+
+    def is_name(checker, finding):
+        """Is this finding only about names in the code that stay?"""
+        ids = [f for f, listed in checker.listed.items() if listed == finding["id"]] or [finding["id"]]
+        return all(checker.value_of.get(f) in stay for f in ids)
 
     def check(point, only=None):
         checker = Checker(root, decisions_of=project, work=work)
         checker.only = only
+        checker.known_old = dict(proved)
         checker.known_good = {} if only else good
         states.append(checker.state)
         result = checker.run(point)
@@ -408,7 +520,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
             if inside.is_store(name, data):
                 history.append(name)
                 continue
-            if rules.is_secret_file(name) and (not rules.is_settings_file(name) or source.unknown_settings(data)):
+            if rules.is_secret_file(name) and not rules.is_public_key(name, data.decode("latin-1")) and (not rules.is_settings_file(name) or source.unknown_settings(data)):
                 left_out.append(name)
                 continue
             path = root / name
@@ -420,15 +532,20 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
         def wipe(checker, new=None, again=()):
             """Blank the values. Returns the names of the files that changed."""
             work.step("copy-blank", unit="files")
-            changed = blank(root, checker, values, new, again, work)
+            changed = blank(root, checker, values, new, again, work, narrow)
             work.end()
             for name, n in changed.items():
                 blanked[name] = blanked.get(name, 0) + n
             return changed
 
-        def search():
+        def search(new=None, again=()):
+            """Look for all values in all files. Later, look for the new values only, and for all values in the files that changed."""
             work.step("copy-search", unit="files")
-            found = left(root, values, work)
+            if new is None:
+                found = left(root, values - narrow, work)
+            else:
+                found = left(root, new - narrow, work)[0] if new - narrow else []
+                found = sorted({*found, *left(root, values - narrow, work, {*again})[0]}), []
             work.end()
             return found
 
@@ -450,6 +567,10 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
         # The first check read the same files in the project. So only a file with a finding, or with other bytes, must be read again.
         learn(source)
         work.stage("3. Blank each secret, and check each file that changed")
+        found_stay, found_narrow = program_names(root, source, values, work)
+        stay |= found_stay
+        narrow |= found_narrow
+        values -= stay
         changed = wipe(source)
         todo = {n for p in files_of(root) if good.get(n := p.relative_to(root).as_posix()) != hashlib.sha256(p.read_bytes()).digest()}
         for turn in range(ROUNDS):
@@ -458,7 +579,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
             work.stage(f"3. Round {turn + 1}: check {len(todo):,} files that changed or had a finding")
             checker, result = check("room", only=todo)
             learn(checker)
-            new = open_values(checker) - values
+            new = fresh(checker)
             values |= new
             changed = wipe(checker, new, todo)
             todo = {*changed}
@@ -474,14 +595,16 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
             checker, result = check("join")
             not_text = checker.not_text
             learn(checker)
-            secret = [f for f in result["findings"] if f["blocks"] and f["kind"] != "risk"]
-            new = open_values(checker) - values
+            flagged = {n.removesuffix(" (old version)").partition("!")[0] for n in checker.flagged}
+            proved = {n: h for n, h in checker.read_old.items() if clean(n) not in flagged}
+            new = fresh(checker)
+            secret = [f for f in result["findings"] if f["blocks"] and f["kind"] != "risk" and not is_name(checker, f)]
             if not secret and not new:
                 break
             # This check reads more than the first one, so it can find a new value. The value can be in other files too.
             values |= new
             changed = wipe(checker, new, {n for p in checker.flagged for n in raw_names(root, p)})
-            bad, _ = search()
+            bad, _ = search(new, changed)
             if changed or bad:
                 drop({*bad})
                 continue
@@ -495,13 +618,15 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
         else:
             raise Incomplete("A secret is still in the copy, so the copy was deleted.")
         os.rename(root, final)
+        named = [f for f in result["findings"] if f["blocks"] and f["kind"] != "risk"]
         decided = sum(1 for f in result["findings"] if f["kind"] == "secret" and f["severity"] == "block" and not f["blocks"])
-        return dict(values=source.values | values, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, decided=decided,
+        return dict(values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, decided=decided,
                     dirty=[shown(n) for n in dirty], large=[shown(n) for n in large], not_copied=[shown(n) for n in not_copied],
                     history=[shown(n) for n in history], closed=[shown(n) for n in opaque], closed_stay=not leave_out, not_text=not_text,
                     nested=[] if has_git else [shown(clean(n)) for n in source.nested],
                     blanked={shown(n): c for n, c in blanked.items() if n not in dirty},
-                    risks=[(shown(f["places"][0]["file"]), f["message"]) for f in result["findings"] if f["blocks"]])
+                    names=sorted({(shown(file.removesuffix(" (old version)")), line or 0) for f in named for file, line in checker.lines_of[f["id"]][:1]}),
+                    risks=[(shown(f["places"][0]["file"]), f["message"]) for f in result["findings"] if f["blocks"] and f["kind"] == "risk"])
     finally:
         shutil.rmtree(hidden, ignore_errors=True)
         for state in states:

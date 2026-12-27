@@ -57,7 +57,12 @@ PUBLIC_BLOCK = re.compile(r"-----BEGIN ((?:RSA |EC )?PUBLIC KEY|CERTIFICATE|X509
 
 def is_public_key(path, text):
     """True if a .pem or .key file has only public keys or certificates, and nothing else."""
-    return bool(path.lower().endswith((".pem", ".key", ".crt")) and PUBLIC_BLOCK.search(text) and not PUBLIC_BLOCK.sub("", text).strip())
+    if not path.lower().endswith((".pem", ".key", ".crt")) or not PUBLIC_BLOCK.search(text):
+        return False
+    rest, count = PUBLIC_BLOCK.subn("", text)
+    if count >= 20 and "-----" not in rest:  # the list of public authorities that many libraries have, with comments and the name of each one above a line of "="
+        rest = re.sub(r"(?m)^#.*$|^[^\n]{1,200}\n={3,}[ \t\r]*$", "", rest)
+    return not rest.strip()
 
 
 def is_settings_file(path):

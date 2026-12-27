@@ -182,6 +182,33 @@ def decision(findings):
             + " ".join(ids) + " --status false-positive --owner NAME --reason \"...\"</code></p></details>")
 
 
+def blanked_parts(blanked):
+    """(the files of the project, the files of packages) with the number of values, sorted by name."""
+    rows = sorted(blanked.items())
+    return [r for r in rows if not advice.VENDOR.search(r[0])], [r for r in rows if advice.VENDOR.search(r[0])]
+
+
+def copy_page(r, name):
+    """All lists of a clean copy. The names are already without secrets. Like the report, it has no script."""
+    e, ours_packages = escape, blanked_parts(r["blanked"])
+    code = lambda names: [f"<code>{e(n)}</code>" for n in names]  # noqa: E731
+    counted = lambda rows: [f"<code>{e(n)}</code> {c:,}" for n, c in rows]  # noqa: E731
+    parts = [("A person must read these files first", "", [f"<code>{e(f)}</code> {e(m)}" for f, m in sorted(r["risks"])]),
+             ("Names that stay", "They look like a secret, but the code uses them as the name of a class, function or variable. Look at each place.", [where(dict(file=n, line=line)) for n, line in r["names"]]),
+             ("Blanked in the files of the project", "The code can need a change here.", counted(ours_packages[0])),
+             ("Blanked in packages", "This is the code of other people. If a package does not work, install it again in the copy.", counted(ours_packages[1])),
+             ("Left out: secret files", "", code(r["left_out"])), ("Left out: files that cannot be cleaned", "", code(r["dirty"])),
+             ("Left out: old history of Git or a similar tool", "", code(r["history"])),
+             ("In the copy, but the tool cannot read them fully" if r["closed_stay"] else "Left out: archives that the tool cannot read fully", "", code(r["closed"])),
+             ("Left out: files larger than 100 MB", "", code(r["large"])), ("Left out: folders with packages", "Install them again in the copy.", code(r["not_copied"])),
+             ("Repositories inside the project", "The tool did not read their old history. It is not in the copy. Check each one as its own project.", code(r["nested"]))]
+    body = "".join(f"<h2>{e(title)} ({len(rows):,})</h2>" + (f"<p>{e(text)}</p>" if text else "") + box(rows).replace("class=places", "class=scroll") for title, text, rows in parts if rows)
+    return (f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<meta http-equiv=Content-Security-Policy content="default-src 'none'; style-src 'unsafe-inline'"><title>Clean copy: {e(name)}</title><style>{STYLE}</style></head><body><main>
+<h1>Clean copy: {e(name)}</h1><p class=soft>{dt.date.today().isoformat()}, agent-safe {doctor.VERSION}. This page has no secret values.</p><p>Folder: <code>{e(r['folder'])}</code></p>
+<p><b>The old keys still work.</b> Cancel them at the provider.</p>{body}</main></body></html>\n""")
+
+
 FIX_START, FIX_END = "<section class=fixnow>", "</section>"
 FIX_TEXT = ("<h3>Work with an AI agent today</h3><p>Make a clean copy beside the project. Each secret that the tool found is replaced with <code>REDACTED</code>. "
             "Secret files, and files that cannot be cleaned, are left out. The copy is a new Git repository without the old history. Your project does not change.</p>"
