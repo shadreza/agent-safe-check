@@ -121,7 +121,7 @@ class Job:
             inside = report.FIX_TEXT + self.note + f"<p class=soft>Project: <code>{html.escape(self.name)}</code></p>" + button.format("Fix: make a clean copy")
         elif self.running():
             inside = (f"<h3>The clean copy is in work</h3><p><b>{html.escape(self.stage)}</b></p><p>Time: {live.clock(time.monotonic() - self.begin)}. "
-                      "The tool checks the copy several times, so this takes longer than the report. This page renews itself. Do not close the terminal.</p>")
+                      "Your project does not change. The tool also checks the copy, so this takes longer than the report. This page renews itself. Do not close the terminal.</p>")
         else:
             title = {0: "The clean copy is ready", 1: "The clean copy is ready, but a person must read some files first"}.get(self.code, "There is no clean copy")
             inside = f"<h3>{title}</h3><pre class=places tabindex=0 style='max-height:28rem;white-space:pre-wrap'>{html.escape(chr(10).join(self.lines))}</pre>" + button.format("Make a new copy")

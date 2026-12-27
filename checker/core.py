@@ -108,6 +108,10 @@ class Checker:
         self.contents = {}
         self.linked = {}
         self.text_file = True  # the last file that check_content() read
+        self.checked = {}  # {file: hash of the bytes that were read}, so that a clean copy does not read the same bytes again
+        self.flagged = set()  # files with a secret finding, also a decided one
+        self.known_good = {}  # like `checked`, from an earlier check: the reader and the scanner leave out a file with exactly these bytes
+        self.only = None  # the names of the files to read, or None for all
         self.listed = {}  # value in a long list: the ID of the list
 
     # ---- identity and decisions -------------------------------------------------
@@ -138,6 +142,8 @@ class Checker:
         if rank(severity, sure, rule) > rank(item["severity"], item["sure"], item["rule"]):
             item.update(rule=rule, severity=severity, sure=sure, message=message)
         key = (fid, place["file"], place.get("line"), place.get("commit"))
+        if kind == "secret":
+            self.flagged.add(place["file"])
         if key not in self.seen:
             self.seen.add(key)
             item["places"].append(place)
@@ -652,7 +658,7 @@ class Checker:
         names = []
         self.work.step("files", unit="files")
         self.work.note("Count the files")
-        paths, inside = list(self.files()), list(self.git_texts())
+        paths, inside = (list(self.files()), list(self.git_texts())) if self.only is None else ([self.root / n for n in sorted(self.only)], [])
         weight = 0
         for path in [*paths, *inside]:
             try:
@@ -682,12 +688,22 @@ class Checker:
                         self.same.setdefault(first, []).append(rel)
                         self.work.tick(1, len(data))
                         continue
-                if data is not None:
-                    yield rel, data
-                else:
+                if data is None:
                     self.work.tick()  # a link, or a file with a note in the report
+                    continue
+                self.checked[rel] = hashlib.sha256(data).digest()
+                if self.known_good.get(rel) == self.checked[rel]:
+                    self.work.tick(1, len(data))
+                    continue
+                yield rel, data
             for path in inside:
-                yield os.path.relpath(path, self.root), path.read_bytes()
+                try:
+                    data = path.read_bytes()
+                except FileNotFoundError:  # Git cleans its folder in the background. The history steps read what it packed
+                    self.gone += 1
+                    self.work.tick()
+                    continue
+                yield os.path.relpath(path, self.root), data
         self.scan_items(items())
         self.same_findings()
         self.work.step("names", unit="names")

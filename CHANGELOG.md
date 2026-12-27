@@ -1,5 +1,12 @@
 # Changes
 
+## 0.12.1, 2026-12-27
+
+- **The clean copy is much faster.** After the first full check, a round reads only the files that changed. The blanking and the search use all readers. A test project with 6,000 files needs 15 seconds, before 43, with the same result. The last check still reads each file of the copy.
+- A project with Git: the files come out of Git in groups, not with one program for each file.
+- The screen says how many files a round reads.
+- **Repaired, important:** a copy with more than about 6,700 files could stop at the very end, with no copy. Git started its own clean-up during the last check.
+
 ## 0.12.0, 2026-12-27
 
 **Do not use a clean copy that version 0.11.0 made.** An attack test showed that a found secret could stay in it. Make a new one.

@@ -221,7 +221,7 @@ except PermissionError: print("closed")"""
         code, out = self.terminal("clean-copy", str(self.repo), "--out", str(Path(self.tmp.name) / "copy"))
         self.assertEqual(code, 0, out)
         self.assertNotIn(value, out)
-        for title in ("1. Check the project", "2. Write the copy", "3. Check the copy", "4. Check the finished copy", "Blank the secrets"):
+        for title in ("1. Check the project", "2. Write the copy", "3. Blank each secret", "4. Check the finished copy", "Blank the secrets"):
             self.assertIn(title, out)
 
     # -- the terminal app --

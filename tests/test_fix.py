@@ -17,7 +17,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from checker import cleancopy, core, fixpage, flow, inside, integrity, menu, report
+from checker import cleancopy, core, fixpage, flow, inside, integrity, live, menu, readers, report
 from tests import test_checker
 from tests.test_checker import ROOT
 from tests.test_judge import human, key
@@ -39,7 +39,7 @@ class Fix(test_checker.Case):
 
     def content(self, folder=None):
         folder = folder or self.out
-        return b"".join(p.read_bytes() + str(p.relative_to(folder)).encode() for p in folder.rglob("*") if p.is_file())
+        return b"".join(p.read_bytes() + str(p.relative_to(folder)).encode() for p in sorted(folder.rglob("*")) if p.is_file())
 
     # -- the full lists --
     def test_report_shows_each_place(self):
@@ -146,14 +146,16 @@ class Fix(test_checker.Case):
 
     def test_finder_misses_nothing(self):
         for _ in range(300):
-            words = {secrets.token_hex(4)[:secrets.randbelow(4) + 5] for _ in range(40)}
+            words = {secrets.token_hex(4)[:secrets.randbelow(4) + 5] for _ in range(150)}
             data = secrets.token_hex(200) + "".join(secrets.SystemRandom().sample(sorted(words), 9))
-            with mock.patch.object(cleancopy.Finder, "PART", 7 + secrets.randbelow(30)):  # a word on the border of two parts
+            data = secrets.choice(("", "é", "日本", "x")) + data  # a word can start at each place
+            for few in (150, 0):  # the quick way, and the direct way for a few words
+                words = set(sorted(words)[:few or 1])
                 self.assertLessEqual({w for w in words if w in data}, cleancopy.Finder(words).near(data))
                 raw = {w.encode() for w in words}
                 self.assertLessEqual({w for w in raw if w in data.encode()}, cleancopy.Finder(raw).near(data.encode()))
         with self.assertRaises(ValueError):
-            cleancopy.Finder(["abcd"])
+            cleancopy.Finder(["abc"])
 
     # -- the page with the button --
     def serve(self, browser=False):
@@ -393,6 +395,119 @@ class Fix(test_checker.Case):
         run = self.copy("--leave-out")
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), [".git", "README.md"])
         self.assertIn("b.zip", run.stdout)
+
+    # -- the quick way must find the same --
+    def test_file_with_other_bytes_is_read_again(self):
+        """The check of the project reads the files on the disk. The copy has the commit. A secret that is only in the commit must go out."""
+        value = self.secret("a.py")
+        self.write("b.py", f"connect('{value}')\n")
+        self.commit("x")
+        self.write("a.py", "x = 1\n")
+        self.write("b.py", "x = 1\n")
+        run = core.Checker.run
+
+        def blind(checker, point, base=None):  # as if the first check does not read the history
+            if checker.root == self.repo.resolve():
+                return dict(run(checker, "room"), verdict="blocked")
+            return run(checker, point, base)
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(core.Checker, "run", blind):
+            cleancopy.make(self.repo, self.out)
+        self.assertEqual((self.out / "a.py").read_text(), "token = 'REDACTED'\n")
+        self.assertNotIn(value.encode(), self.content())
+
+    def test_each_file_is_read_by_the_last_check(self):
+        """A file that did not change is read one time before. The last check reads all files again, in the commit."""
+        names = [f"m/f{n}.py" for n in range(8)]
+        for n in names:
+            self.write(n, f"x = '{n}'\n")
+        value = human()
+        self.values.append(value)
+        self.write("m/f0.py", f'password = "{value}"\n')
+        self.no_git()
+        seen, real = [], core.Checker.read
+
+        def read(checker, name, data, extra=None, group=None, count=True):
+            seen.append((name, bool(group)))
+            return real(checker, name, data, extra, group, count)
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(core.Checker, "read", read):
+            cleancopy.make(self.repo, self.out)
+        self.assertEqual({n: (seen.count((n, False)), seen.count((n, True))) for n in names}, {n: (2 if n == "m/f0.py" else 1, 1) for n in names})
+
+    def test_known_file_counts_only_with_the_same_bytes_and_name(self):
+        self.secret("a.py")
+        with mock.patch.dict(os.environ, self.env):
+            first = core.Checker(self.repo)
+            first.run("room")
+            self.assertIn("a.py", first.flagged)  # so a clean copy never takes it as good
+            for known, blocks in ((first.checked, False), ({"b.py": first.checked["a.py"]}, True), ({"a.py": b"x"}, True)):
+                second = core.Checker(self.repo)
+                second.known_good = known
+                self.assertEqual(any(f["blocks"] for f in second.run("room")["findings"]), blocks)
+
+    def test_many_readers_blank_the_same(self):
+        values = [human() for _ in range(30)]
+        for n in range(60):
+            self.write(f"d{n % 7}/f{n}.txt", f"a {values[n % 30]} b {values[(n * 7) % 30]}\n")
+        self.write(f"name-{values[3]}.txt", "x\n")
+        other = Path(self.tmp.name) / "other"
+        shutil.copytree(self.repo, other)
+        work = live.Work()
+        work.readers = readers.start()
+        self.addCleanup(work.close)
+        self.assertIsNotNone(work.readers)
+        checker = mock.Mock(value_of={}, found={})
+        self.assertEqual(cleancopy.left(self.repo, set(values)), cleancopy.left(other, set(values), work))
+        one, many = cleancopy.blank(self.repo, checker, set(values)), cleancopy.blank(other, checker, set(values), work=work)
+        self.assertEqual((len(one), one), (60, many))
+        self.assertEqual(self.content(self.repo), self.content(other))
+        self.assertEqual(cleancopy.left(other, set(values), work), ([f"name-{values[3]}.txt"], []))
+
+    def test_reader_that_dies_during_the_search_stops_the_copy(self):
+        self.secret("a.py")
+        self.commit("x")
+        work = live.Work()
+        work.readers = readers.start()
+        self.addCleanup(work.close)
+
+        def die(*_):
+            for pool in work.readers.pools:
+                for process in list(pool._processes.values()):
+                    process.kill()
+            raise RuntimeError
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(work.readers, "spread", die):
+            self.assertRaises(RuntimeError, cleancopy.make, self.repo, self.out, work=work)
+        self.assertFalse(self.out.exists() or list(self.repo.parent.glob(".agent-safe-copy-*")))
+
+    def test_git_does_not_clean_up_during_the_last_check(self):
+        """With more than 6,700 files, Git starts a clean-up after the commit, and the last check then stopped."""
+        folder = Path(self.tmp.name) / "many"
+        folder.mkdir()
+        cleancopy.repository(folder)
+        for n in range(7200):
+            (folder / f"{n}.txt").write_text(f"{n}\n")
+        cleancopy.git(folder, "add", "-A")
+        trace = Path(self.tmp.name) / "trace"
+        real = subprocess.run
+
+        def run(words, env=None, **more):
+            return real(words, env={**env, "GIT_TRACE": str(trace)}, **more)
+        with mock.patch.object(cleancopy.subprocess, "run", run):
+            cleancopy.git(folder, "commit", "-q", "-m", "x")
+        self.assertNotRegex(trace.read_text(), r"run_command:.*(?:gc|maintenance)")
+
+    def test_file_of_git_that_disappears_does_not_stop_the_check(self):
+        self.write(".git/gone.txt", "x\n")
+        real = core.Checker.tree
+
+        def tree(checker):
+            texts = list(checker.git_texts())
+            (self.repo / ".git/gone.txt").unlink()
+            checker.git_texts = lambda: texts
+            return real(checker)
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(core.Checker, "tree", tree):
+            result = core.Checker(self.repo).run("room")
+        self.assertEqual((result["verdict"], result["problems"]), ("clean", []))
+        self.assertIn("1 file(s) that another program deleted", " ".join(result["not_read"]))
 
     def test_place_in_an_archive_is_a_file(self):  # H9
         for name in ("b.zip", "a!b.zip", "c.py"):

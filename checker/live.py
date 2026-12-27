@@ -23,6 +23,7 @@ STEPS = {  # key: (title, what it does)
     "changes": ("Changes of the agent", "Compare with the snapshot"),
     "judge": ("The judge", "Remove double findings, use the decisions of people, hide each value"),
     "copy-files": ("Write the copy", "Copy the files of one commit, without secret files"),
+    "copy-search": ("Search the copy", "Look for each found value in each file, name and archive"),
     "copy-blank": ("Blank the secrets", "Put REDACTED in the place of each found value"),
 }
 

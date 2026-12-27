@@ -233,7 +233,7 @@ def project(screen, folder):
             start(["report", folder, "--quiet-next"])
         elif choice == "copy":
             seconds = (info["check"] or {}).get("seconds")
-            print(screen.paint("  The tool checks the project, and then the copy several times" + (f". One check needed {live.clock(seconds)}" if seconds else "") + ". Ctrl-C stops it, and leaves nothing.", "2"))
+            print(screen.paint("  Your project does not change. The tool works on a new copy" + (f". One check needed {live.clock(seconds)}, and in our test a copy needed 3 to 4 times as long" if seconds else "") + ". Ctrl-C stops it, and leaves nothing.", "2"))
             if start(["clean-copy", folder, "--out", str(flow.free_name(Path(folder))), "--leave-out"]) < 0:
                 print("  The program was killed. A folder .agent-safe-copy-... can still be beside the project, with secrets in it. Delete it.")
         else:
