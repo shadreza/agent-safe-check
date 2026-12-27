@@ -1,5 +1,13 @@
 # Changes
 
+## 0.13.1, 2026-12-27
+
+- **A panel shows the work,** and it is always there: a frame with WORKING, a sign that moves, what the tool does now, a large progress bar, and a graph of the real speed. Before, the screen was empty between two steps, for example after "The judge", while the tool searched the names of all files.
+- A clean copy shows its four parts, and which one runs now: Check, Write, Blank, Last check.
+- Blanking and searching show a real count and a percentage. If no count comes for 15 seconds, the panel says how long.
+- A line with FINISHED and the total time shows the end of the work. A clean copy ends with a card: how many values are blanked, how many files are left out, and what a person must look at.
+- **The menu shows each project as a card:** the answer, where you are, and a bar for each group of findings. A sign moves while the tool looks at the project. The logo comes only one time.
+
 ## 0.13.0, 2026-12-27
 
 A clean copy of a very large real project showed these faults.

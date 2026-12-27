@@ -31,7 +31,7 @@ HELP = """which command do I need?
 exit status: 0 no open issue, 1 an open issue, 2 the check did not run fully"""
 
 
-def begin(a, big=True):
+def begin(a, big=True, logo=True):
     """Close the network, then select how to show the work. Only a terminal gets the live view."""
     off = integrity.lock_network()
 
@@ -48,6 +48,7 @@ def begin(a, big=True):
     many = readers.start() if big else None  # before the screen starts its thread
     screen = live.Screen()
     screen.readers = many
+    screen.name = {"clean-copy": "MAKE A CLEAN COPY", "report": "CHECK THE PROJECT"}.get(a.cmd, "agent-safe")
     changed = integrity.changed_files()
     facts = [(True, "Reads only", "It does not change your project, and it starts no program of it"),
              (True, "Network off", "The system closed it for this program and the scanner") if off else
@@ -55,7 +56,7 @@ def begin(a, big=True):
              (True, "No values", "You see counts and masks only. The full key is never shown or saved"),
              (True, "Own files", f"The same as in SHA256SUMS. Commit {integrity.commit() or 'not known'}") if not changed else
              (False, "Own files", f"CHANGED: {', '.join(changed[:3])}. If you did not do this, stop now")]
-    screen.open(doctor.VERSION, facts if big or changed else facts[1:2], logo=big)
+    screen.open(doctor.VERSION, facts if big and logo or changed else facts[:2] if big else facts[1:2], logo=big and logo)
     return screen
 
 
@@ -96,6 +97,7 @@ def copy(a, work):
     checker = Checker(a.project)
     if team:
         os.environ["AGENT_SAFE_TEAM_KEY"] = team  # the first checker removes it, and the copy needs it
+    work.doing("Look at the state of the project")
     mark = flow.mark(checker)  # before the copy: a change during the work must count as a change
     begin_ = time.monotonic()
     r = cleancopy.make(a.project, a.out, a.ref, work, a.leave_out)
@@ -113,6 +115,7 @@ def copy(a, work):
             save(page, report.copy_page(r, checker.safe_name(checker.root.name)))
     if folder:
         flow.remember(checker, copy=dict(time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, page=flow.safe_path(checker, page) if page else None))
+    work.finish()
     work.close()
 
     def listed(lines, most=5):
@@ -141,6 +144,15 @@ def copy(a, work):
     if r["decided"]:
         print(f"  Not blanked: {r['decided']} values, because a person decided about them")
     print("  The keys still work. Cancel them at the provider.")
+    if page and isinstance(work, live.Screen):
+        ready = not (r["risks"] or r["names"])
+        code = "32" if ready else "33"
+        numbers = [(sum(r["blanked"].values()), "values blanked", "36"), (len(r["left_out"]) + len(r["dirty"]) + len(r["large"]), "files left out", "36"),
+                   (len(r["names"]), "names to look at", "33" if r["names"] else "32"), (len(r["risks"]), "files to read first", "33" if r["risks"] else "32")]
+        end = "\n".join(work.panel([[], *([(f"{n:>8,}", "1;" + c), (f"  {text}", None)] for n, text, c in numbers), [], [("The old keys still work. Cancel them at the provider.", "1;31")], []],
+                                   "CLEAN COPY", ("READY" if ready else "NOT YET: A PERSON MUST LOOK"), code))
+    else:
+        end = ""
     if r["names"]:
         print(f"  Not blanked: {len(r['names']):,} texts that look like a secret, but the code uses them as the name of a class, function or variable. A person must look at them:"
               + listed(n + (f":{line}" if line else "") for n, line in r["names"]))
@@ -153,7 +165,9 @@ def copy(a, work):
             by.setdefault(message, []).append(file)
         for message, files in by.items():
             print(f"  {message}" + listed(sorted(files)))
+        print("\n" + end if end else "", end="\n" if end else "")
         return 1
+    print("\n" + end if end else "", end="\n" if end else "")
     print("\nThe checker found no open issue in the copy. Use it in the agent room, because no checker finds each secret.")
     return 0
 
@@ -179,6 +193,7 @@ def main():
     y.add_argument("--out", help="the new folder. Default: PROJECT-clean beside the project")
     y.add_argument("--ref", default="HEAD", help="the branch or commit to copy. Default: HEAD")
     y.add_argument("--leave-out", action="store_true", help="if a file cannot be cleaned, leave it out of the copy. Without this, there is no copy")
+    y.add_argument("--quiet-next", action="store_true", help=argparse.SUPPRESS)  # for the menu
     y.add_argument("--stages", action="store_true", help=argparse.SUPPRESS)  # for the page with the button
     x = sub.add_parser("fix", help="open the last report in the browser, with a button that makes a clean copy")
     x.add_argument("project")
@@ -226,7 +241,7 @@ def main():
             print(json.dumps(flow.state(Checker(a.project))))
             return 0
         if a.cmd in ("clean-copy", "check", "report"):
-            work = begin(a, big=a.cmd != "check" or a.at in ("join", "night"))
+            work = begin(a, big=a.cmd != "check" or a.at in ("join", "night"), logo=not getattr(a, "quiet_next", False))  # the menu showed the logo before
         if a.cmd == "clean-copy":
             return copy(a, work)
         checker = Checker(a.project, getattr(a, "name", None), work=work)
@@ -247,9 +262,12 @@ def main():
                 raise Incomplete("--out is the name of the page. The table gets the same name with .csv.")
             if not a.json and (out.is_relative_to(checker.root) or out.is_dir()):
                 raise Incomplete("Write the report to a file outside the project. Use --out.")
+            work.doing("Look at the state of the project")
             mark = None if a.json else flow.mark(checker)  # before the check: a change during the check must count as a change
             result = checker.run("join")
+            work.doing("Write the report")
             data = report.build(result, checker.safe_name(checker.root.name))
+            work.finish()
             work.close()
             if a.json:
                 print(json.dumps(data, indent=2))

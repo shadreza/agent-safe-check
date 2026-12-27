@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from checker import core, integrity, live
+from checker import cleancopy, core, integrity, live
 from tests import test_checker
 from tests.test_checker import ROOT, SCANNER, tool_copy
 
@@ -221,8 +221,31 @@ except PermissionError: print("closed")"""
         code, out = self.terminal("clean-copy", str(self.repo), "--out", str(Path(self.tmp.name) / "copy"))
         self.assertEqual(code, 0, out)
         self.assertNotIn(value, out)
-        for title in ("1. Check the project", "2. Write the copy", "3. Blank each secret", "4. Check the finished copy", "Blank the secrets"):
+        for title in ("1. Check the project", "2. Write the copy", "3. Blank each secret", "4. Check the finished copy", "Blank the secrets", "WORKING", "FINISHED"):
             self.assertIn(title, out)
+
+    def test_slow_parts_of_a_copy_have_a_name(self):
+        """Each slow part between two steps says what it does, and the counts of a copy are equal to their totals."""
+        self.secret("a.py")
+        self.write("b.py", "x = 1\n")
+        self.commit("x")
+        work, seen = live.Work(), {}
+
+        def watch(owner, name):
+            real = getattr(owner, name)
+
+            def call(*a, **k):
+                seen.setdefault(name, work.now or work.idle)
+                return real(*a, **k)
+            return mock.patch.object(owner, name, call)
+        with mock.patch.dict(os.environ, self.env), watch(cleancopy, "open_values"), watch(cleancopy, "program_names"), watch(cleancopy, "repository"), watch(os, "rename"):
+            cleancopy.make(self.repo, Path(self.tmp.name) / "copy", work=work)
+        self.assertEqual(len(seen), 4)
+        for name, text in seen.items():
+            self.assertNotIn(text, (live.READY, "Start"), name)
+        for s in work.done:
+            if s["key"].startswith("copy-"):
+                self.assertEqual(s["count"], s["total"] or 0, s["key"])
 
     # -- the terminal app --
     def app(self, *keys, columns=100, words=()):
@@ -335,13 +358,76 @@ class View(unittest.TestCase):
         s.step("history-shapes", unit="commits")
         self.assertNotIn("%", "\n".join(s.region()))
 
+    def test_screen_is_never_empty(self):
+        """Between two steps the program still works. An empty screen looks like a program that stopped."""
+        s = self.screen("100")
+        text = lambda: "\n".join(s.region())  # noqa: E731
+        self.assertIn("WORKING", text())
+        s.step("judge", unit="findings")
+        self.assertIn("The judge", text())
+        s.end()
+        self.assertIn(live.READY, text())
+        s.doing("Write the lists")
+        self.assertIn("Write the lists", text())
+        self.assertIn("total time", text())
+        s.idle_start -= 125
+        self.assertIn("2:05", text())
+
+    def test_panel_is_a_frame(self):
+        """All lines have the same width, in small and large terminals, and the panel is lower than the terminal."""
+        for columns in ("40", "80", "200"):
+            for nice in (True, False):
+                s = self.screen(columns)
+                s.nice, s.part, s.speeds = nice, 3, [1, 5, 900, 20]
+                s.step("copy-search", 136_253, "files")
+                s.speeds = [1, 5, 900, 20]
+                s.tick(70_000)
+                s.moved -= 99
+                for lines in (s.region()[1:], s.panel([[("x" * 300, "1")], []], "t" * 300, "b" * 300)):
+                    self.assertEqual(len(set(map(len, lines))), 1, lines)
+                    self.assertLess(len(lines), 21)
+                    self.assertTrue(nice or "".join(lines).isascii())
+
+    def test_graph_shows_real_speed(self):
+        s = self.screen("100")
+        s.step("files", 100, "files")
+        for n in (10, 0, 40):
+            s.tick(n)
+            s.measured -= 1
+            s.measure()
+        self.assertEqual([round(x / 10) for x in s.speeds], [1, 0, 4])
+        self.assertEqual(s.graph(10), "▂▁█")
+        s.step("names", 5, "names")
+        self.assertEqual(s.speeds, [])
+
+    def test_quiet_step_says_how_long(self):
+        s = self.screen("120")
+        s.step("copy-search", 10, "files")
+        self.assertNotIn("The last count was", "\n".join(s.region()))
+        s.moved -= 90
+        self.assertIn("The last count was 1:30 ago", "\n".join(s.region()))
+        s.tick()
+        self.assertNotIn("The last count was", "\n".join(s.region()))
+
+    def test_way_of_a_copy(self):
+        s = self.screen("100")
+        s.stage("3. Round 1: check 5 files")
+        self.assertIn("✓ Check ━━━ ✓ Write ━━━ ● Blank ━━━ ○ Last check", "\n".join(s.region()))
+        s.stage("Other")
+        self.assertNotIn("Last check", "\n".join(s.region()))
+
     def test_lines_fit_in_the_terminal(self):
         for columns in ("40", "80", "200"):
             s = self.screen(columns)
+            s.part = 2
+            s.doing("Collect the values that must go out, and look for them in the names of all files")
+            for line in s.region():
+                self.assertLess(len(line), int(columns), line)
             for key in live.STEPS:
                 s.step(key, 10**9, "old versions", 10**12)
                 s.tick(10**8, 10**11)
                 s.now["start"] -= 4000
+                s.moved -= 4000
                 for line in s.region():
                     self.assertLess(len(line), int(columns), (key, line))
 

@@ -268,7 +268,10 @@ def blank(root, checker, values, new=None, again=(), work=None, narrow=frozenset
     names = [p.relative_to(root).as_posix() for p in files_of(root)]
     changed, values = {}, values - narrow
     new = None if new is None else new - narrow
-    for some, wanted in (names, values if new is None else new), ([n for n in names if n in again], values):
+    jobs = (names, values if new is None else new), ([n for n in names if n in again], values)
+    if work is not None:
+        work.expect(sum(len(some) for some, wanted in jobs if some and (wanted or own_line)))
+    for some, wanted in jobs:
         if some and (wanted or own_line):
             for result in spread(work, blank_some, some, root, wanted, own_line):
                 for name, n in result.items():
@@ -311,6 +314,8 @@ def left(root, values, work=None, names=None):
     names = [n for p in files_of(root) if (n := p.relative_to(root).as_posix()) and (names is None or n in names)]
     if not names:
         return bad, closed
+    if work is not None:
+        work.expect(len(names))
     for some_bad, some_closed in spread(work, left_some, names, root, values):
         bad += some_bad
         closed += some_closed
@@ -434,12 +439,14 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
         raise Incomplete("The folder for the copy exists. Move it first, or use --out.")
     if any(final.parent.glob(PREFIX + "*")):
         raise Incomplete(f"An old copy that was not finished is beside the project. It can have secrets. Delete the folders with the name {PREFIX}* first.")
+    work.doing("List the files")
     if has_git:
         commit, listing = committed(source, ref)
     work.stage("1. Check the project, with its history" if has_git else "1. Check the project. It has no Git history")
     point = "join" if has_git else "room"
     if source.run(point)["verdict"] == "incomplete":
         raise Incomplete(f"The check of the project did not run fully. Run agent-safe check --at {point}, and read the reason.")
+    work.doing("Collect the values that must go out, and look for them in the names of all files")
     values = open_values(source)
     skipped, not_copied = 0, []
     if not has_git:
@@ -567,11 +574,13 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
         # The first check read the same files in the project. So only a file with a finding, or with other bytes, must be read again.
         learn(source)
         work.stage("3. Blank each secret, and check each file that changed")
+        work.doing("Look which of these texts are names in the code")
         found_stay, found_narrow = program_names(root, source, values, work)
         stay |= found_stay
         narrow |= found_narrow
         values -= stay
         changed = wipe(source)
+        work.doing("Compare each file with the project")
         todo = {n for p in files_of(root) if good.get(n := p.relative_to(root).as_posix()) != hashlib.sha256(p.read_bytes()).digest()}
         for turn in range(ROUNDS):
             if not todo:
@@ -589,10 +598,12 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
         drop({*changed, *bad}, closed)
         for turn in range(ROUNDS):
             work.stage("4. Check the finished copy again" + (f". Round {turn + 1}" if turn else ""))
+            work.doing("Save the copy as a new Git repository")
             repository(root)
             git(root, "add", "-A", "-f")
             git(root, "commit", "-q", "--allow-empty", "--no-verify", "-m", f"Clean copy of commit {commit}" if has_git else "Clean copy of a folder without Git")
             checker, result = check("join")
+            work.doing("Look at the result of the last check")
             not_text = checker.not_text
             learn(checker)
             flagged = {n.removesuffix(" (old version)").partition("!")[0] for n in checker.flagged}
@@ -617,6 +628,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
             drop({n for names in places.values() for n in names})
         else:
             raise Incomplete("A secret is still in the copy, so the copy was deleted.")
+        work.doing("Write the lists for the result")
         os.rename(root, final)
         named = [f for f in result["findings"] if f["blocks"] and f["kind"] != "risk"]
         decided = sum(1 for f in result["findings"] if f["kind"] == "secret" and f["severity"] == "block" and not f["blocks"])

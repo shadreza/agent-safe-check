@@ -30,7 +30,7 @@ agent-safe report PROJECT --csv            # also writes a table for a spreadshe
 The report must be outside the project, because an agent can read each file in the project.
 It has no secret values, but it shows where secrets are. **Do not put it in a public place.**
 
-A small project takes some seconds. A very large one can take many minutes. The screen shows each step and real counts.
+A small project takes some seconds. A very large one can take many minutes. The screen shows each step and real counts. While you see **WORKING** and a sign that moves, the tool works. At the end it says **FINISHED**.
 To stop, press Ctrl-C. Then there is no answer, and no report.
 
 For a terminal without colors, use `--plain`, or set `NO_COLOR=1`.

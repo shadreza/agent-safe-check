@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 from . import doctor, flow, live
@@ -153,6 +154,18 @@ def start(words):
             child.wait(30)
 
 
+def wait(screen, text, work):
+    """Do the work, and show a sign that moves. Without it, a large project looks like a program that stopped."""
+    screen.begin = time.monotonic()
+    screen.stop.clear()
+    screen.doing(text)
+    screen.open(logo=False)
+    try:
+        return work()
+    finally:
+        screen.close()
+
+
 def steps(info):
     """What is true now, and what can a person do? Returns (lines, choices). The first choice is the best next step."""
     check, copy = info["check"], info["copy"]
@@ -165,9 +178,11 @@ def steps(info):
         choices = [test, new]
     else:
         lines.append((f"Last check: {flow.ago(check['time'])}. {WORDS.get(check['answer'], '?')}: {check['sure']:,} certain, {check['possible']:,} possible", COLORS.get(check["answer"])))
-        lines += [(f"  {count:>5}  {title}", "2") for title, count in check["groups"][:4]]
-        if len(check["groups"]) > 4:
-            lines.append((f"         and {len(check['groups']) - 4} more groups in the report", "2"))
+        top = max((count for _, count in check["groups"]), default=1)
+        lines += [(title, ("bar", count, top)) for title, count in check["groups"][:6]]
+        if len(check["groups"]) > 6:
+            lines.append((f"and {len(check['groups']) - 6} more groups in the report", "2"))
+        lines.append(("", None))
         only_no_git = check["answer"] == "unknown" and not info["git"] and check["problems"] == 1
         if check["changed"]:
             lines.append(("The project or the tool changed after this check, so the list can be wrong.", "33"))
@@ -197,37 +212,47 @@ def steps(info):
     return lines, [*choices, ("Go back", "", None)]
 
 
+def card(screen, info, lines):
+    """The state of the project in a frame. A bar shows the size of each group of findings."""
+    rows, wide = [[], way(screen, info), []], screen.width() - 5
+    full, rest = ("━", "─") if screen.nice else ("#", "-")  # thin, because the bars are below each other
+    for text, color in lines:
+        if isinstance(color, tuple):
+            _, count, top = color
+            n = max(1, round(16 * count / top))
+            rows.append([(f"{count:>6,}  ", "1"), (full * n, "36"), (rest * (16 - n), "2"), ("  " + clean(text), None)])
+        else:
+            rows += [[(part, color)] for part in textwrap.wrap(clean(text), wide) or [""]]
+    answer = (info["check"] or {}).get("answer")
+    return "\n".join(screen.panel([*rows, []], clean(info["name"])[:40], WORDS.get(answer, "NO CHECK YET"), COLORS.get(answer, "36").removeprefix("1;")))
+
+
 def way(screen, info):
-    """The three parts of the way: check, clean copy, agent."""
+    """The three parts of the way: check, clean copy, agent. As (text, color) parts."""
     check, copy = info["check"], info["copy"]
     done = [bool(check and not check["changed"]), bool(copy and not copy["changed"]), False]
     here = 2 if done[1] else 1 if done[0] else 0
     if done[0] and check["answer"] == "yes" and not done[1]:
         here = 2
-    yes, now, later, line = "✓●○─" if screen.nice else "x*o-"
+    yes, now, later, line = "✓●○━" if screen.nice else "x*o-"
     parts = []
     for i, name in enumerate(("Check", "Clean copy", "Agent")):
-        parts += [(f" {line * 4} ", "2")] if i else [("  ", None)]
+        parts += [(f" {line * 4} ", "32" if done[i - 1] else "2")] if i else []
         parts.append((f"{yes if done[i] else now if i == here else later} {name}", "32" if done[i] else "1;36" if i == here else "2"))
-    return screen.fit(parts)
+    return parts
 
 
 def project(screen, folder):
     """The screen of one project. A person can leave it and come back later: the tool remembers where they were."""
     while True:
-        print(screen.paint("\n  Look at the project ...", "2"), flush=True)
         try:
-            info = flow.ask(folder)
+            info = wait(screen, "Look at the project", lambda: flow.ask(folder))
         except Incomplete as err:
             print(f"\n  STOP: {err}")
             input("\n  Enter: go back ")
             return
         lines, choices = steps(info)
-        print("\n  " + screen.paint(clean(info["name"])[:screen.width() - 4], "1") + "\n\n" + way(screen, info) + "\n")
-        for text, color in lines:
-            for part in textwrap.wrap(clean(text), screen.width() - 4, subsequent_indent="    ") or [""]:
-                print("  " + screen.paint(part, color))
-        print(flush=True)
+        print("\n" + card(screen, info, lines) + "\n", flush=True)
         choice = choose(screen, choices, "q to go back")
         if choice is None:
             return
@@ -238,8 +263,9 @@ def project(screen, folder):
             start(["report", folder, "--quiet-next"])
         elif choice == "copy":
             seconds, last = (info["check"] or {}).get("seconds"), (info["copy"] or {}).get("seconds")
-            print(screen.paint("  Your project does not change. The tool works on a new copy" + (f". The last copy needed {live.clock(last)}" if last else f". One check needed {live.clock(seconds)}. A copy needs about 3 to 6 times as long" if seconds else "") + ". Ctrl-C stops it, and leaves nothing.", "2"))
-            if start(["clean-copy", folder, "--out", str(flow.free_name(Path(folder))), "--leave-out"]) < 0:
+            told = ("Your project does not change. The tool works on a new copy" + (f". The last copy needed {live.clock(last)}" if last else f". One check needed {live.clock(seconds)}. A copy needs about 3 to 6 times as long" if seconds else "") + ". Ctrl-C stops it, and leaves nothing.")
+            print("\n".join(screen.paint("  " + line, "2") for line in textwrap.wrap(told, screen.width() - 4)) + "\n", flush=True)
+            if start(["clean-copy", folder, "--out", str(flow.free_name(Path(folder))), "--leave-out", "--quiet-next"]) < 0:
                 print("  The program was killed. A folder .agent-safe-copy-... can still be beside the project, with secrets in it. Delete it.")
         else:
             start(["fix", folder])
