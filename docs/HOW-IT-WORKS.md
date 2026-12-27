@@ -63,6 +63,7 @@ A `.env` file with public values only does not block. The tool reads each line, 
 | `checker/scanner.toml` | Our settings for the scanner |
 | `checker/cleancopy.py` | The clean copy |
 | `checker/bringback.py` | The way back from a clean copy to the project |
+| `checker/moveout.py` | Moves the secrets out of the code, and keeps the vault |
 | `checker/flow.py` | Remembers the last check and copy, and sees if the project changed |
 | `checker/inside.py` | Looks into archives, and knows the stores of version control tools |
 | `checker/fixpage.py` | The page with the Fix button: a small server on this computer only |

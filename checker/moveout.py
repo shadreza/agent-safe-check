@@ -273,7 +273,7 @@ def advice_for(name):
     return ADVICE["place"] if end in KIND or end in ("sh", "bash") else ADVICE["other"]
 
 
-def change_code(kind, name, data, wanted, names, rule_of):
+def change_code(kind, name, data, wanted, names, rule_of, wide_near=lambda text: ()):
     """(new data, lines that changed, {line: why not}). `wanted`: {value: None for each place, or the lines}."""
     text = data.decode("utf-8")
     if kind == "py":
@@ -287,8 +287,16 @@ def change_code(kind, name, data, wanted, names, rule_of):
     page = kind in ("js", "ts") and (BROWSER_FOLDER.search(name) or BROWSER_CODE.search(text))
     out, at, done, not_done = [], 0, set(), {}
     for start, end, value, why in sorted(found):
-        if value not in wanted or start < at:
+        if start < at:
             continue
+        inner = None
+        if value not in wanted:  # "Bearer KEY" becomes ('Bearer ' + the variable)
+            inner = next((v for v in sorted(wide_near(value), key=len, reverse=True) if v in value), None)
+            source = whole[start:end] if kind != "py" else data[start:end].decode("utf-8")
+            if inner is None or value.count(inner) > 1 or source[:1] not in "'\"" or source[1:-1] != value or any(v in value.replace(inner, "") for v in wide_near(value)):
+                continue
+            left, right = value.split(inner)
+            quote, value = source[0], inner
         line = line_of(start)
         if wanted[value] is not None and line not in wanted[value]:
             continue
@@ -297,6 +305,9 @@ def change_code(kind, name, data, wanted, names, rule_of):
             continue
         before = show(start)
         read = READS[kind] % names.give(value, wish_of(before, len(before)), rule_of.get(value, ""))
+        if inner:
+            plus = " . " if kind == "php" else " + "
+            read = "(" + plus.join([*([quote + left + quote] if left else []), read, *([quote + right + quote] if right else [])]) + ")"
         out += [whole[at:start], read.encode() if kind == "py" else read]
         at = end
         done.add(line)
@@ -401,6 +412,7 @@ def plan(checker, known, possible=False):
         left = {line for line, _ in places.get(shown, ()) if line not in done} | set(not_done)
         person.extend((shown, line, not_done.get(line) or advice_for(rel)) for line in left)
         places.pop(shown, None)
+    finder = cleancopy.Finder(wide)
     order = sorted(ours.items(), key=lambda x: (not rules.is_settings_file(x[1]), x[0]))  # .env first: its names are fixed
     for shown, rel in order:
         end = rel.lower().rpartition(".")[2]
@@ -408,9 +420,23 @@ def plan(checker, known, possible=False):
         if rules.is_settings_file(rel) and not SAMPLE.search(rel):
             one(shown, rel, lambda d: change_settings(d, names, blocked))
         elif end in KIND and wanted:
-            one(shown, rel, lambda d, k=KIND[end], r=rel, w=wanted: change_code(k, r, d, w, names, rule_of))
+            one(shown, rel, lambda d, k=KIND[end], r=rel, w=wanted: change_code(k, r, d, w, names, rule_of, finder.near))
         elif wanted and (COMPOSE.search(rel) or end in ("sh", "bash")):
             one(shown, rel, lambda d, k="compose" if COMPOSE.search(rel) else "sh", w=wanted: change_rows(k, d, w, names, rule_of))
+    # A value can also be in a comment or in a file of a different type. No finding names each of these places.
+    finder, new_of, told = cleancopy.Finder({v.encode("utf-8", "surrogatepass") for v in wide}), {i["name"]: i["data"] for i in items}, {(f, n) for f, n, _ in person}
+    for shown, rel in order:
+        data = new_of.get(rel) or read(checker, rel)
+        if not data or not finder.near(data):
+            continue
+        old = (read(checker, rel) or b"").split(b"\n")
+        shift = max(0, data.count(b"\n") + 1 - len(old))  # a new line for "import os"
+        for n, row in enumerate(data.split(b"\n"), 1):
+            for v in finder.near(row):
+                line = n if n <= len(old) and v in old[n - 1] else n - shift
+                if v in row and (shown, line) not in told:
+                    told.add((shown, line))
+                    person.append((shown, line, advice_for(rel)))
     packages = 0
     for shown, rows in places.items():
         if shown in ours:

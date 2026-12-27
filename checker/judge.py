@@ -783,21 +783,19 @@ PUBLIC_NAME = (r"(?:site[_-]?key|client[_-]?id|publishable[_-]?key|spreadsheet[_
 KNOWN_KEY = re.compile(r"^(?:AKIA|ASIA|AIza|gh[pousr]_|github_pat_|glpat-|sk[-_]|rk_|xox|SG\.|npm_|eyJ|-----BEGIN|whsec_|apify_|pplx-|hf_)")
 
 
-ADDRESS = re.compile(r"((?:mysql|mariadb|postgres|postgresql|pgsql|redis|rediss|mongodb|amqp|amqps)(?:\+[a-z0-9]{1,20})?://)([A-Za-z_][A-Za-z_.-]{0,30}\d{0,2})?:([^\s:@/?#]{1,200})@"
-                     r"([A-Za-z][A-Za-z0-9.-]{0,100}|\d{1,3}(?:\.\d{1,3}){3})((?::\d{1,5})?)((?:/[A-Za-z0-9_-]{0,60})?)"
-                     r"((?:\?(?:charset|encoding|serverVersion|sslmode|timezone)=[A-Za-z0-9.-]{1,16}(?:&(?:charset|encoding|serverVersion|sslmode|timezone)=[A-Za-z0-9.-]{1,16})*)?)")
+# Only simple parts can stay: small letters, few words, and almost no digits. A name with more in it can be a second secret.
+WORD_PART = r"[a-z]{1,14}(?:[_-][a-z]{1,14}){0,2}"
+DATABASE_ADDRESS = re.compile(r"((?:mysql|mariadb|postgres|postgresql|pgsql|redis|rediss|mongodb|amqp|amqps)(?:\+(?:pymysql|mysqldb|mysqlconnector|psycopg|psycopg2|asyncpg|aiomysql|srv))?://)(" + WORD_PART + r")?:([^\s:@/?#]{1,200})@"
+                              r"((?:" + WORD_PART + r"\d{0,2}|localhost|host\.docker\.internal|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?(?:/(?:" + WORD_PART + r"|\d{1,2})?)?"
+                              r"(?:\?(?:charset=utf8(?:mb4)?|encoding=utf-?8|sslmode=(?:disable|prefer|require|verify-ca|verify-full)|serverVersion=\d{1,2}(?:\.\d{1,2}){0,2}))?)")
 
 
 def address_parts(value):
     """The address of a database as (start, user, password, rest), or None if a part other than the password can be secret."""
-    m = ADDRESS.fullmatch(value)
-    if not m:
+    m = DATABASE_ADDRESS.fullmatch(value)
+    if not m or len(m.group(2) or "") + len(m.group(4)) > 80:
         return None
-    start, user, password, *rest = m.groups()
-    user, rest = user or "", "".join(rest)
-    if any(random_text(w, 10) or invented(w) or KNOWN_KEY.match(w) for w in re.split(r"[^A-Za-z0-9]+", f"{user} {rest}")):
-        return None
-    return start, user, password, rest
+    return m.group(1), m.group(2) or "", m.group(3), m.group(4)
 
 
 def check_settings(text):
@@ -841,7 +839,7 @@ def check_settings(text):
     return unknown
 
 
-SECRET_WORD = r"pass|pwd|(?:^|_)pw(?:$|_)|secret|token|key|cred|auth|salt|dsn|private|webhook|signature|cert|(?:^|_)pin(?:$|_)|database_url|conn"
+SECRET_WORD = r"pass|pwd|(?:^|_)pw(?:$|_)|secret|token|key|cred|auth|salt|dsn|private|webhook|signature|cert|senha|contrase|kennwort|mot_?de_?pass|mnemonic|seed_?phrase|wallet|(?:^|_)(?:psk|mdp|clave)(?:$|_)|(?:^|_)pin(?:$|_)|database_url|conn"
 
 
 def mask(value):

@@ -1,5 +1,24 @@
 # Changes
 
+## 0.18.0, 2026-12-27
+
+**Do not give an agent a clean copy that version 0.17.0 made. Make a new one.** Attack run 15 found that a second secret in the address of a database could stay in it.
+
+**New: the tool can repair the project, not only report.** `agent-safe move-out PROJECT` moves the secrets out of the code:
+
+- First it shows a plan and writes nothing. `--apply` writes only this plan. `--undo` puts the files back.
+- In PHP, Node, Python, shell, Docker Compose and `.env` files, a secret becomes a read of an environment variable. The same value has the same name in all files. `"Bearer KEY"` works too.
+- The values go to a vault outside of the project. `agent-safe run PROJECT -- COMMAND` starts a program with them, so the project works as before.
+- What it cannot change safely goes on a list for a person, with the reason: a property of a PHP class, code for the browser, JSON, key files, packages.
+- `sudo tools/lock-vault.sh` gives the vault to root, and the program runs as its own user. Then a program of your user, such as an agent, cannot read the values.
+- It does not cancel a key, and it does not change the Git history.
+
+**Repaired, from attack run 15:**
+
+- Important: a second secret in the user, host, path or query of a database address in `.env` stayed in a clean copy, and with a false mark `check` accepted it. Now only simple parts stay.
+- Important: a value that only the last check found could stay in a zip file.
+- Important: the strict rule for `.env` ran only if the check knew a secret in the file. Now it always runs. Names such as `DB_SENHA`, `WIFI_PSK` and `MNEMONIC` count as secret.
+
 ## 0.17.0, 2026-12-27
 
 **A clean copy can do more work by itself.** It still has no real key, so a service outside of the computer does not accept it.

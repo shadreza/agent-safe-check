@@ -231,6 +231,8 @@ def steps(info):
         choices = [*choices, ("Bring the work back", "Look at what the agent did, then write it in the project", "back")]
     if check and check["answer"] in ("no", "unknown") and check["sure"]:
         lines.append(("The keys in the report still work. Cancel them at the provider. A copy does not do this.", "1;31"))
+    if check and check["sure"]:
+        choices = [*choices, ("Move the secrets out", "Out of the code, into variables. First only a plan", "move")]
     if info["leftover"]:
         lines.append(("A copy that was not finished is beside the project: .agent-safe-copy-... It can have secrets. Delete it.", "1;31"))
     return lines, [*choices, ("Go back", "", None)]
@@ -292,6 +294,13 @@ def project(screen, folder):
                 if answer in ("1", "2"):
                     print()
                     start(["bring-back", folder, "--show" if answer == "1" else "--apply"])
+        elif choice == "move":
+            if start(["move-out", folder]) in (0, 1):
+                print("\n  1  Do it: change the files of the project    2  See all places for a person    3  Undo the last move    Enter: do nothing")
+                answer = input("  Number: ").strip()
+                if answer in ("1", "2", "3"):
+                    print()
+                    start(["move-out", folder, {"1": "--apply", "2": "--all", "3": "--undo"}[answer]])
         elif choice == "copy":
             seconds, last = (info["check"] or {}).get("seconds"), (info["copy"] or {}).get("seconds")
             told = ("Your project does not change. The tool works on a new copy" + (f". The last copy needed {live.clock(last)}" if last else f". One check needed {live.clock(seconds)}. A copy needs about 3 to 6 times as long" if seconds else "") + ". Ctrl-C stops it, and leaves nothing.")

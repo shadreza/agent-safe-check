@@ -12,6 +12,8 @@
 | A copy for the agent, because you cannot repair everything today | `agent-safe clean-copy PROJECT` |
 | The report in the browser, with a button that makes this copy | `agent-safe fix PROJECT` |
 | To close a finding, after you looked at it | `agent-safe decide PROJECT ID ...` |
+| To move the secrets out of the code, so that the project still works | `agent-safe move-out PROJECT` |
+| To start a program with these secrets | `agent-safe run PROJECT -- COMMAND` |
 | To stop new secrets before each commit | `agent-safe install-hook PROJECT` |
 | To examine the tool itself | `agent-safe doctor` |
 
@@ -46,6 +48,33 @@ No. The tool remembers the last check. `agent-safe open PROJECT` compares the pr
 | A part of the check did not run | The answer is not known | Read why in the report |
 
 You can make a clean copy in each case. **The copy never trusts an old report:** it reads the project again, because the tool saves no secret value.
+
+## Move the secrets out of the code
+
+This repairs the project itself. A clean copy is for today. This is for always.
+
+```sh
+agent-safe move-out PROJECT              # the plan. Nothing is written
+agent-safe move-out PROJECT --apply      # change the files, and put the values in the vault
+agent-safe run PROJECT -- COMMAND        # start the program with the values, for example: -- docker compose up
+agent-safe move-out PROJECT --undo       # put the files back
+```
+
+1. Commit your work first, so that you can see each change with `git diff`.
+2. Look at the plan. Then use `--apply`, and test the program with `agent-safe run`.
+3. Change the places on the list for a person. The list gives the reason for each one.
+4. **Make new keys at the provider.** The old ones still work, and they are in the Git history. Put the new ones in `values.json` in the vault.
+5. On a server, give the program the same variables in the normal way of the server. For PHP-FPM, that is `env[NAME]` in the pool, because PHP-FPM deletes the variables by default.
+
+**Who can read the vault?** Only your user, and so also an agent that runs as your user without a sandbox. To stop this, give the vault to root:
+
+```sh
+sudo tools/lock-vault.sh VAULT_FOLDER          # move-out shows the folder. Linux only
+sudo tools/lock-vault.sh --open VAULT_FOLDER   # give it back
+```
+
+Then the program runs as the user `agent-safe-vault`, and needs your sudo password. This does not help if your user has sudo without a password, or is in the group `docker`: the script says so.
+An agent can still change the code, and changed code can print a secret when you start it. So read the changes of an agent before you start the program.
 
 ## 2. Read the report
 

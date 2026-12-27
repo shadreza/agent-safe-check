@@ -725,13 +725,14 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
             if inside.is_store(name, data):
                 history.append(name)
                 continue
-            if rules.is_secret_file(name) and not rules.is_public_key(name, data.decode("latin-1")) and (not rules.is_settings_file(name) or source.unknown_settings(data)):
+            if rules.is_secret_file(name) and (rules.is_settings_file(name) or not rules.is_public_key(name, data.decode("latin-1"))):
                 form = settings_form(data, source.key) if rules.is_settings_file(name) else None
                 if form is None:
                     left_out.append(name)
                     continue
                 data = form[0]
-                settings.append(name)
+                if form[1]:
+                    settings.append(name)
                 kinds.update({m: f"the setting {n}" if re.fullmatch(r"[A-Za-z0-9_]{1,60}", n) and source.hide(n) == n else "a line of a settings file" for m, n in form[1].items()})
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -785,8 +786,9 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
             if new is None:
                 found = left(root, values - narrow, work)
             else:
-                found = left(root, new - narrow, work)[0] if new - narrow else []
-                found = sorted({*found, *left(root, values - narrow, work, {*again})[0]}), []
+                found, shut = left(root, new - narrow, work) if new - narrow else ([], [])
+                more, shut_too = left(root, values - narrow, work, {*again})
+                found = sorted({*found, *more}), sorted({*shut, *shut_too})
             work.end()
             return found
 
@@ -835,9 +837,11 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
         todo, late, touched, rounds = None, set(), set(), []
         for turn in range(2 * ROUNDS):
             if todo is None and (late or touched):
-                bad, _ = search(late, touched)
+                bad, closed = search(late, touched)
                 late, touched = set(), set()
-                drop({*bad})
+                drop({*bad}, closed)  # a mark in the raw bytes of an archive can close it
+                if not leave_out:
+                    opaque.extend(n for n in closed if n not in opaque)
             full = todo is None
             work.stage("4. Check the finished copy again" + (f". Round {turn + 1}" if turn else "") if full else f"4. Round {turn + 1}: check {len(todo):,} files that changed or had a finding")
             work.doing("Write the guide for the agent")
@@ -879,11 +883,13 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
             if not secret:
                 if not full:
                     continue
-                bad, _ = search(late, touched)
+                bad, closed = search(late, touched)
                 late, touched = set(), set()
-                if not bad:
+                if not bad and not closed:
                     break
-                drop({*bad})
+                drop({*bad}, closed)
+                if not leave_out:
+                    opaque.extend(n for n in closed if n not in opaque)
                 continue
             found = {p["file"] for f in secret for p in f["places"]}
             places = {p: real_names(root, checker, p) for p in found}

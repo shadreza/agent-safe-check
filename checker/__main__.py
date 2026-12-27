@@ -365,7 +365,7 @@ def main():
     h.add_argument("project")
     sub.add_parser("doctor", help="examine the setup")
     ap.add_argument("--version", action="version", version=f"agent-safe {doctor.VERSION}")
-    for command in (c, r, y, b):
+    for command in (c, r, y, b, v):
         command.add_argument("--plain", action="store_true", help="no live view and no colors")
     a = ap.parse_args()
     if not a.cmd:
