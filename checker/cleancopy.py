@@ -20,6 +20,7 @@ To blank such a name breaks the program in thousands of files. The command names
 The project is only read. No value is printed or saved.
 A clean copy does not cancel a key. The old key still works until a person cancels it at the provider.
 """
+import ast
 import base64
 import collections
 import functools
@@ -34,7 +35,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 import urllib.parse
+import warnings
 from pathlib import Path
 
 from . import advice, inside, integrity, judge, rules
@@ -124,11 +127,13 @@ def common(value):
 
 
 def mark_of(key, value):
-    """REDACTED_ and 10 letters. The same value always has the same mark."""
+    """REDACTED_ and 10 letters. The same value always has the same mark.
+    A value of 32 characters or more has a mark of 32 characters, because many programs stop if a key for encryption is shorter."""
     n, out = int.from_bytes(hmac.new(key, b"mark\0" + value.encode("utf-8", "surrogatepass"), hashlib.sha256).digest()), ""
-    for _ in range(10):
+    for _ in range(22 if len(value) >= 32 else 10):
         n, at = divmod(n, len(LETTERS))
         out += LETTERS[at]
+    out = out[:10] + (f"_{out[10:]}" if out[10:] else "")
     return f"{BLANK}_{out}"
 
 
@@ -156,10 +161,27 @@ def settings_form(data, key):
             continue
         good = m and not any(judge.random_text(w, 12) or judge.invented(w) for w in re.split(r"[^A-Za-z0-9]+", m.group(2)))
         value = re.sub(r"\s+#\s.*$", "", m.group(3)).strip().strip("\"'") if good else line.strip()
+        if good and (address := address_form(value, key)):
+            lines[n] = m.group(1).replace("\r", "") + address[0] + ("\r" if line.endswith("\r") else "")
+            marks.setdefault(address[1], f"the password in {m.group(2)}")
+            continue
         mark = mark_of(key, value)
         lines[n] = (m.group(1).replace("\r", "") if good else "# ") + mark + ("\r" if line.endswith("\r") else "")
         marks[mark] = m.group(2) if good else "a line of a settings file"
     return "\n".join(lines).encode(code), marks
+
+
+def address_form(value, key):
+    """The address of a database with a mark for the password only, so that a program can still read it: (address, mark). None if a different part can be secret."""
+    parts = judge.address_parts(value)
+    if not parts or judge.is_placeholder(parts[2]):
+        return None
+    start, user, password, rest = parts
+    password = urllib.parse.unquote(password)
+    if len(password) >= 4 and password.lower() in f"{user} {rest}".lower():
+        return None  # the user or the database has the password as its name
+    mark = mark_of(key, password)  # the same mark as in DB_PASSWORD
+    return f"{start}{user}:{mark}@{rest}", mark
 
 
 COMMENT_BEHIND = re.compile(r"\s+#.*$")
@@ -328,19 +350,56 @@ def plain_name(name):
     return name if re.fullmatch(r"[A-Za-z0-9_./@\[\]-]{1,120}", name) and all(len(p) <= 60 for p in name.split("/")) else "(a name with other signs)"
 
 
-def guide_text(places, kinds, left_out):
+CODE_ENDS = {"php", "js", "mjs", "cjs", "ts", "jsx", "tsx", "py", "rb", "java", "go", "cs", "json", "toml"}
+BARE = re.compile(rb"(?:[=(,]|:\s)\s{0,20}" + judge.MARK.pattern.encode() + rb"\s{0,20}[;,)]|^[^\n\"'`#/*]{0,200}=[ \t]{0,20}" + judge.MARK.pattern.encode() + rb"[ \t\r]{0,20}$", re.M)  # a mark without quotes
+
+
+def valid(name, data):
+    """Can a program read this file? None if we cannot say. The file is only read, never started."""
+    end = name.lower().rpartition(".")[2]
+    if len(data) > 1_000_000 or end not in ("json", "toml", "py"):
+        return None
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            if end == "py":
+                ast.parse(data)
+            else:
+                (json.loads if end == "json" else tomllib.loads)(data.decode("utf-8"))
+        return True
+    except (ValueError, SyntaxError, RecursionError, MemoryError):
+        return False
+
+
+def is_broken(name, old, new):
+    """Did a mark break this file? For example a number: PIN = 12345678 becomes a name that does not exist."""
+    if name.lower().endswith(tuple("." + e for e in CODE_ENDS - {"json", "toml"})) and BARE.search(new) and not BARE.search(old):
+        return True
+    return valid(name, new) is False and valid(name, old) is True
+
+
+def guide_text(places, kinds, left_out, broken=()):
     rows = [f"| `{m}` | {kinds.get(m, 'a found value')} | {', '.join(f'`{p}`' for p in where[:4])}{f' and {len(where) - 4} more' if len(where) > 4 else ''} |" for m, where in sorted(places.items(), key=lambda x: (-len(x[1]), x[0]))]
     text = """# This project is a clean copy
 
 A tool made this copy for work with an AI agent. The real secrets are not here.
 
-- A text such as `REDACTED_` with ten letters is a mark. It stands for a real value that the owner has. The same mark is always the same value.
+- A text that starts with `REDACTED_` is a mark. It stands for a real value that the owner has. The same mark is always the same value.
 - Keep each mark as it is. Do not guess the value, and do not put a new one in its place.
 - Best: do not change a line that has a mark. Then the owner gets your work back with the real value in its place.
 - New code that needs a secret must read it from a setting, such as an environment variable. Use the names in the settings files.
 - Some files are not here. The list is below. The real project has them, so do not remove code that uses them.
-- A program that needs a real value does not work here. Say so, and write tests with false values.
+
+## Run this copy
+
+- The same value has the same mark in each file. So a database that the files of this copy start, for example with `docker compose`, has the mark as its password, and the program can use it. Start with a new, empty database.
+- A service outside of this computer, such as mail, a cloud or a payment service, does not accept a mark. Use a false server, or a test key from the owner.
+- Give a test value when you start the program, for example `NAME=value command`. Do not write it in a file in the place of a mark.
+- A key file that is not here: make a new key for tests, and do not commit it.
+- If a program still needs a real value, say so.
 """
+    if broken:
+        text += "\nIn these files a mark is in a place where the language needs a number or a different form, so they do not work now:\n\n" + "\n".join(f"- `{n}`" for n in broken[:100]) + "\n" + (f"\nAnd {len(broken) - 100} more files.\n" if len(broken) > 100 else "")
     if rows:
         text += "\n## Marks\n\n| Mark | What it is | Where |\n|---|---|---|\n" + "\n".join(rows[:300]) + "\n"
         if len(rows) > 300:
@@ -689,6 +748,19 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
                 blanked[name] = blanked.get(name, 0) + n
             return changed
 
+        def broken():
+            """The files that worked before, and do not work with the marks."""
+            out = []
+            for name in sorted(blanked):
+                path = root / name
+                if path.is_file() and name.lower().rpartition(".")[2] in CODE_ENDS:
+                    new = path.read_bytes()
+                    if BARE.search(new) or valid(name, new) is False:
+                        old = source.git("cat-file", "blob", f"{commit}:{name}") if has_git else read_inside(source.root, name)[0]
+                        if old is not None and is_broken(name, old, new):
+                            out.append(name)
+            return out
+
         def guide():
             """A page for the agent: the rules, and what each mark is. It has no value. It is a part of the copy, so the last check reads it too."""
             for checker_ in (source, *seen):
@@ -703,7 +775,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
                     for n, line in enumerate(path.read_bytes().split(b"\n"), 1):
                         for m in judge.MARK.findall(line.decode("latin-1")):
                             places.setdefault(m, []).append(f"{plain_name(shown(name))}:{n}")
-            (root / page).write_text(guide_text(places, kinds, sorted({plain_name(shown(n)) for n in left_out})), encoding="utf-8")
+            (root / page).write_text(guide_text(places, kinds, sorted({plain_name(shown(n)) for n in left_out}), sorted({plain_name(shown(n)) for n in broken()})), encoding="utf-8")
         page = next(n for n in (GUIDE, *(f"AGENT-SAFE-{i}.md" for i in range(2, 1000))) if not os.path.lexists(root / n))
         seen = []
 
@@ -823,6 +895,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
         else:
             raise Incomplete("A secret is still in the copy, so the copy was deleted.")
         work.doing("Write the lists for the result")
+        not_valid = broken()
         first = {}  # {name: [ID in Git, SHA-256]}, so that the work can come back without trust in the copy
         for row in git(root, "ls-tree", "-r", "-z", "--full-tree", "HEAD").split(b"\0"):
             if row:
@@ -838,7 +911,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
             for fid, v in checker.value_of.items():  # the place that looks like a secret says more than the first one
                 kept.update({v: (file, line) for file, line in checker.lines_of.get(fid, ())[:1] if v in kept and line and (final / file).is_file()})
         decided = sum(1 for f in result["findings"] if f["kind"] == "secret" and f["severity"] == "block" and not f["blocks"])
-        return dict(first=first, rounds=rounds, guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=decided,
+        return dict(first=first, rounds=rounds, broken=[shown(n) for n in not_valid], guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=decided,
                     dirty=[shown(n) for n in dirty], large=[shown(n) for n in large], not_copied=[shown(n) for n in not_copied],
                     history=[shown(n) for n in history], closed=[shown(n) for n in opaque], closed_stay=not leave_out, not_text=not_text,
                     nested=[] if has_git else [shown(clean(n)) for n in source.nested],

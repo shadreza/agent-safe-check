@@ -1,5 +1,14 @@
 # Changes
 
+## 0.17.0, 2026-12-27
+
+**A clean copy can do more work by itself.** It still has no real key, so a service outside of the computer does not accept it.
+
+- **The address of a database keeps its form.** `DATABASE_URL=mysql://shop:password@db/shop` in a `.env` file has a mark for the password only. Before, the full address was one mark, and no program could read it. If a different part of the address can be secret, the full address is still one mark.
+- **A value of 32 characters or more has a mark of 32 characters.** Many programs stop if a key for encryption is shorter. So a mark shows if the value was long.
+- **The tool names the files that a mark broke,** such as `define('PIN', 12345678)`, where a number became a word. They are in the terminal, on the page and in `AGENT-SAFE.md`. It tests JSON, TOML and Python files, and looks for marks without quotes in other code.
+- `AGENT-SAFE.md` has a new part, "Run this copy": what works with marks, and how to give the program test values.
+
 ## 0.16.1, 2026-12-27
 
 - **Quicker clean copy:** if the last check finds something, the tool repairs it and repeats the check with only the files that changed or had a finding. When nothing new appears, it reads the full copy one more time. Before, each repeat opened, saved and searched all files. Only a check of the full copy that finds nothing can end the work.

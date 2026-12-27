@@ -47,7 +47,7 @@ class Copy(test_checker.Case):
         for v in values:
             self.assertNotIn(v.encode(), self.content())
         self.assertEqual(plain_marks((self.out / "app.py").read_text()), 'import os\napi_key = "REDACTED"\nNAME = "shop"\n')
-        self.assertRegex((self.out / ".env").read_text(), r"^API_KEY=REDACTED_\w{10}\n$")
+        self.assertRegex((self.out / ".env").read_text(), r"^API_KEY=REDACTED_\w{10,23}\n$")
         self.assertFalse((self.out / "not-in-git.txt").exists())
         self.assertTrue((self.out / ".env.dev").exists())
         count = subprocess.run(["git", "rev-list", "--all", "--count"], cwd=self.out, capture_output=True, text=True).stdout

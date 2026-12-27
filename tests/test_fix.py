@@ -82,7 +82,7 @@ class Fix(test_checker.Case):
         self.assertIn("node_modules", run.stdout)
         self.assertEqual(plain_marks((self.out / "app/a.py").read_text()), "token = 'REDACTED'\n")
         self.assertTrue(os.access(self.out / "run.sh", os.X_OK))
-        self.assertRegex((self.out / ".env").read_text(), r"^API_KEY=REDACTED_\w{10}\n$")
+        self.assertRegex((self.out / ".env").read_text(), r"^API_KEY=REDACTED_\w{10,23}\n$")
         for name in ("node_modules", "link"):
             self.assertFalse(os.path.lexists(self.out / name), name)
         for v in self.values:

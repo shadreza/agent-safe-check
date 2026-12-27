@@ -117,7 +117,19 @@ The mark comes from the value and a random key on your computer (HMAC-SHA-256). 
 4. The tool has its own hash of each file of the copy, because the agent can change the Git store of the copy.
 5. If a file of the project changed after the copy, the tool does not write it. A new key in a marked line is no problem: it stays.
 
-**The agent cannot run a program that needs a real key.** Give the program false or development values, outside the project of the agent.
+## What runs in a clean copy
+
+| Part | Does it work? |
+|---|---|
+| Code without secrets, and tests with false values | Yes |
+| A database that the files of the copy start, such as with `docker compose` | It can. The database and the program have the same mark as the password. The database must be new and empty |
+| A program that needs a key of 32 characters for encryption | It can. A long value has a mark of 32 characters. It cannot read data that the real key encrypted |
+| A key with a special form, such as 32 bytes in base64 | No. Give it a test value |
+| Mail, cloud, payment and other outside services | No. They need a test key or a false server |
+| A key file, such as `.pem` | No. It is not in the copy. Make a test key |
+| A file with a mark in the place of a number | No. The tool names it |
+
+Give a test value when the program starts, for example `NAME=value command`. Do not give the agent a real key. A test key must have no access to real data.
 
 ## IDs and decisions
 

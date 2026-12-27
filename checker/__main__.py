@@ -161,6 +161,8 @@ def copy(a, work):
     print(f"  Blanked: {sum(c for _, c in ours):,} values in {len(ours):,} files of the project. Examine these files, because the code can need a change:" + listed(f"{n} ({c})" for n, c in ours))
     if packages:
         print(f"  Blanked: {sum(c for _, c in packages):,} values in {len(packages):,} files of packages (code of other people). If a package does not work, install it again in the copy:" + listed(f"{n} ({c})" for n, c in packages))
+    if r["broken"]:
+        print(f"  Do not work now, because a mark is in the place of a number or a different form: {len(r['broken']):,} files" + listed(r["broken"]))
     if r["decided"]:
         print(f"  Not blanked: {r['decided']} values, because a person decided about them")
     print("  The keys still work. Cancel them at the provider.")

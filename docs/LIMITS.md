@@ -48,6 +48,8 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 17. A value that is easy to guess can be found with a mark: somebody writes many guesses in the project, and the next copy marks the right one. A random key is safe. So do not take a list of words or numbers back from an agent.
 18. In `.env`, a name of a setting, a user name, and a value with a public name such as `SITE_KEY` stay in the copy.
 19. `bring-back` keeps the old files, but `kill -9` or a full disk in the middle can leave a part of the work. Then take the old files from the folder beside the project.
+20. In `.env`, the address of a database keeps its host, its user and the name of the database. A mark shows if the value had 32 characters or more.
+21. The list of files that a mark broke is not complete. The tool parses JSON, TOML and Python only. In PHP, JavaScript and similar code it only looks for a mark without quotes. It starts no program.
 
 ## What it does not do
 

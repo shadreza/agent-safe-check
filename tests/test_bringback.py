@@ -95,7 +95,7 @@ class Back(test_checker.Case):
     def test_settings_file_keeps_its_names(self):
         self.make()
         text = (self.out / ".env").read_bytes().decode()
-        self.assertRegex(text, r"^DB_HOST=db1\nDB_PASSWORD=REDACTED_\w{10}\n# API_KEY=REDACTED_\w{10}\r\nDEBUG=true\n\n# REDACTED_\w{10}\n$")
+        self.assertRegex(text, r"^DB_HOST=db1\nDB_PASSWORD=REDACTED_\w{10}\n# API_KEY=REDACTED_\w{10,23}\r\nDEBUG=true\n\n# REDACTED_\w{10}\n$")
 
     def test_secret_in_the_name_of_a_setting(self):
         name = key(24)

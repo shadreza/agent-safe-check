@@ -57,7 +57,7 @@ notasecret local localhost dev development string null none true false undefined
 PLACEHOLDER = re.compile(
     r"^(?:[\W_]{0,7}|pk_(?:live|test)_\w+|\$\w+|\$\{[^{}]*\}?|\$?\{\{.*|\$\(.*|\$\{\w+:.*|\{[\w.\[\]$ ]*\}|%\w+%|%(?:\(\w+\)|\{\w+\})?[sd]?|<{1,3}[^<>]*>{1,3}|\[[a-z .\-]*\]|#\{.*|@\w+@|:[a-z_]+"
     r"|(?:your|my|the|insert|enter|put|replace|change|add|set|use|example|sample|dummy|fake)(?:[-_ ][a-z]{1,20}){0,6}?[-_ ]?[a-z]{0,10}?(?:key|token|secret|pass|passwd|password|here|value|username|credentials?)(?:[-_ ][a-z]{1,20}){0,6}"
-    r"|(?:change|replace)[-_ ]?(?:me|this|it)(?:[-_ ]?(?:please|now|later|in|prod|production))*!?|[a-z_-]+[-_]here|placeholder|todo|tbd|redacted(?:_[REDACT]{10})?"
+    r"|(?:change|replace)[-_ ]?(?:me|this|it)(?:[-_ ]?(?:please|now|later|in|prod|production))*!?|[a-z_-]+[-_]here|placeholder|todo|tbd|redacted(?:_[REDACT]{10}(?:_[REDACT]{12})?)?"
     r"|[\w-]{0,14}?[x*.•●…]{3,}|(?:process\.env|os\.environ|getenv|import\.meta|secrets\.|vault:|ssm:|arn:|env\(|var\.|local\.|data\.|module\.|op://)\S*)$", re.I)
 HASHES = re.compile(r"^\$(?:2[abxy]?|5|6|1|argon2\w*|scrypt|pbkdf2\w*|apr1|y|P|S)\$|^(?:pbkdf2|bcrypt|argon2|scrypt|sha\d*|md5|crypt)[:$({]|^\{(?:SSHA|SHA|MD5|CRYPT|bcrypt|noop)", re.I)
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -740,10 +740,10 @@ ORDER = {"weak": 0, "possible": 1, "sure": 2}
 
 def is_template(value):
     """The full value is a place for a value: ${NAME}, <name>, <<name>>, {name}, %s or REDACTED, also with the code of a clean copy."""
-    return bool(re.fullmatch(r"\$\w+|\$?\{{1,2}[\w.\[\]()'\"$ -]*\}{1,2}|\$\([^()]*\)|<{1,3}[\w .:-]+>{1,3}|%s|%\(\w+\)s|«[^«»]+»|⟦[^⟦⟧]+⟧|REDACTED(?:_[REDACT]{10})?", value))
+    return bool(re.fullmatch(r"\$\w+|\$?\{{1,2}[\w.\[\]()'\"$ -]*\}{1,2}|\$\([^()]*\)|<{1,3}[\w .:-]+>{1,3}|%s|%\(\w+\)s|«[^«»]+»|⟦[^⟦⟧]+⟧|REDACTED(?:_[REDACT]{10}(?:_[REDACT]{12})?)?", value))
 
 
-MARK = re.compile(r"REDACTED_[REDACT]{10}")  # what a clean copy has in the place of a value
+MARK = re.compile(r"REDACTED_[REDACT]{10}(?:_[REDACT]{12})?")  # what a clean copy has in the place of a value
 
 
 def human_text(value):
@@ -783,6 +783,23 @@ PUBLIC_NAME = (r"(?:site[_-]?key|client[_-]?id|publishable[_-]?key|spreadsheet[_
 KNOWN_KEY = re.compile(r"^(?:AKIA|ASIA|AIza|gh[pousr]_|github_pat_|glpat-|sk[-_]|rk_|xox|SG\.|npm_|eyJ|-----BEGIN|whsec_|apify_|pplx-|hf_)")
 
 
+ADDRESS = re.compile(r"((?:mysql|mariadb|postgres|postgresql|pgsql|redis|rediss|mongodb|amqp|amqps)(?:\+[a-z0-9]{1,20})?://)([A-Za-z_][A-Za-z_.-]{0,30}\d{0,2})?:([^\s:@/?#]{1,200})@"
+                     r"([A-Za-z][A-Za-z0-9.-]{0,100}|\d{1,3}(?:\.\d{1,3}){3})((?::\d{1,5})?)((?:/[A-Za-z0-9_-]{0,60})?)"
+                     r"((?:\?(?:charset|encoding|serverVersion|sslmode|timezone)=[A-Za-z0-9.-]{1,16}(?:&(?:charset|encoding|serverVersion|sslmode|timezone)=[A-Za-z0-9.-]{1,16})*)?)")
+
+
+def address_parts(value):
+    """The address of a database as (start, user, password, rest), or None if a part other than the password can be secret."""
+    m = ADDRESS.fullmatch(value)
+    if not m:
+        return None
+    start, user, password, *rest = m.groups()
+    user, rest = user or "", "".join(rest)
+    if any(random_text(w, 10) or invented(w) or KNOWN_KEY.match(w) for w in re.split(r"[^A-Za-z0-9]+", f"{user} {rest}")):
+        return None
+    return start, user, password, rest
+
+
 def check_settings(text):
     """The lines of a settings file (.env) that a person must read. An empty list means: each line is a public or simple value.
 
@@ -807,6 +824,9 @@ def check_settings(text):
             continue
         if not value or PLACEHOLDER.search(value) and re.search(r"\w", value) or re.fullmatch(r"(?i)true|false|null|none|yes|no|on|off|\d{1,5}", value) and not re.search(SECRET_WORD, name, re.I):
             continue
+        address = address_parts(value)
+        if address and MARK.fullmatch(address[2]):
+            continue  # an address in a clean copy
         if KNOWN_KEY.match(value) or len(value) > 300:
             unknown.append((n, name))
         elif re.search(PUBLIC_NAME + "$", name, re.I):
