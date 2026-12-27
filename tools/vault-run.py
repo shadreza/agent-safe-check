@@ -10,6 +10,7 @@ import pwd
 import re
 import sys
 
+DANGEROUS = re.compile(r"(?:LD_|DYLD_|PYTHON|NODE_|NPM_|PHP_|PHPRC|GIT_|BASH|PERL|RUBY|JAVA_TOOL|_JAVA|GCONV|MALLOC|SSH_|SUDO|DOCKER_|COMPOSE_|AGENT_SAFE)|(?:PATH|HOME|USER|SHELL|IFS|ENV|TERM|LANG|TMPDIR|EDITOR|PAGER|BROWSER|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|CDPATH|PS4)$")  # the same list as in checker/moveout.py
 STORE = "/var/lib/agent-safe-vault"
 
 
@@ -23,6 +24,8 @@ def main():
             values = json.load(f)
     except OSError:
         sys.exit("STOP: there is no locked vault with this ID.")
+    if not isinstance(values, dict) or not all(isinstance(v, str) and "\0" not in v and re.fullmatch(r"[A-Za-z_]\w*", k, re.A) and not DANGEROUS.match(k) for k, v in values.items()):
+        sys.exit("STOP: the vault has a name that can change how a program starts, or it is damaged.")
     user = pwd.getpwnam("agent-safe-vault")
     os.setgroups([])
     os.setresgid(user.pw_gid, user.pw_gid, user.pw_gid)

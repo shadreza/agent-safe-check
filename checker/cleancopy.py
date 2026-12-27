@@ -429,10 +429,18 @@ def files_of(root):
     return sorted(p for p in root.rglob("*") if p.is_file() and not p.is_symlink() and ".git" not in p.relative_to(root).parts)
 
 
-def spread(work, function, names, *args):
+def by_size(root):
+    """Equal files have an equal size. A large file counts alone."""
+    def key(name):
+        size = os.stat(root / name).st_size
+        return size * 2654435761 >> 7
+    return key
+
+
+def spread(work, function, names, *args, key=None):
     """The results of function(names, *args), from several readers if they are there."""
     if work is not None and work.readers:
-        for result, count in work.readers.spread(function, names, *args):
+        for result, count in work.readers.spread(function, names, *args, key=key):
             work.tick(count)
             yield result
     else:
@@ -464,7 +472,7 @@ def blank(root, checker, values, new=None, again=(), work=None, narrow=frozenset
         work.expect(sum(len(some) for some, wanted in jobs if some and (wanted or own_line)))
     for some, wanted in jobs:
         if some and (wanted or own_line):
-            for result in spread(work, blank_some, some, root, wanted, own_line, checker.key):
+            for result in spread(work, blank_some, some, root, wanted, own_line, checker.key, key=by_size(root)):
                 for name, n in result.items():
                     changed[name] = changed.get(name, 0) + n
     return changed
@@ -473,12 +481,17 @@ def blank(root, checker, values, new=None, again=(), work=None, narrow=frozenset
 def blank_some(names, root, values, own_line, key):
     changed = {}
     table, finder = table_of(frozenset(v for v in values if not common(v)), key)
+    empty = set()  # files with no value in them
     for rel in names:
         path = root / rel
         old = data = path.read_bytes()
         count = 0
         more = MORE_IN_TABLE if rel.lower().endswith((".csv", ".tsv", ".sql")) else MORE
-        for v in sorted(finder.near(data), key=len, reverse=True):
+        digest = hashlib.sha256(data).digest()
+        near = () if digest in empty else finder.near(data)
+        if not near:
+            empty.add(digest)
+        for v in sorted(near, key=len, reverse=True):
             if v in data:
                 short = len(v) < 8
                 pattern = (rb"(?<!\w)" if short else b"") + re.escape(v) + (rb"(?!\w)" if short else b"") + (b"" if b"\0" in v else more)
@@ -507,7 +520,7 @@ def left(root, values, work=None, names=None):
         return bad, closed
     if work is not None:
         work.expect(len(names))
-    for some_bad, some_closed in spread(work, left_some, names, root, values):
+    for some_bad, some_closed in spread(work, left_some, names, root, values, key=by_size(root)):
         bad += some_bad
         closed += some_closed
     return sorted(bad), sorted(closed)
@@ -543,22 +556,30 @@ def left_some(names, root, values):
     def named(name):
         raw = name.encode("utf-8", "surrogateescape")
         return any(k in raw for k in known.near(raw)) or shows(name) or shows(urllib.parse.unquote(name))
-    bad, closed = [], []
-    for rel in names:
-        data = (root / rel).read_bytes()
-        if named(rel) or has(data):
-            bad.append(rel)
-            continue
+    bad, closed, results = [], [], {}
+
+    def look(data):
+        """bad, closed, or None. It depends on the bytes only."""
+        if has(data):
+            return bad
         try:
             for name, part in inside.parts(data):
                 # An office program can cut a word into parts with tags between them.
                 if named(name.encode("utf-8", "replace").decode()) or has(part) or part[:1] == b"<" and has(re.sub(rb"<[^<>]*>", b"", part)):
-                    bad.append(rel)
-                    break
+                    return bad
                 if inside.is_store(name, part):
                     raise inside.Closed  # old history in an archive
         except inside.Closed:
-            closed.append(rel)
+            return closed
+        return None
+    for rel in names:
+        data = (root / rel).read_bytes()
+        digest = hashlib.sha256(data).digest()
+        if digest not in results:
+            results[digest] = look(data)
+        out = bad if named(rel) else results[digest]
+        if out is not None:
+            out.append(rel)
     return bad, closed
 
 
@@ -568,23 +589,25 @@ def raw_names(root, place):
     return [place] if (root / place).is_file() else []
 
 
-def real_names(root, checker, place):
-    """The files of the copy that a finding means. The finding hides each secret in a name, and a place in an archive is b.zip!conf.py."""
-    real = {}
+def real_names(root, checker, places):
+    """{place: the files of the copy that a finding means}. The finding hides each secret in a name, and a place in an archive is b.zip!conf.py."""
+    real, out = {}, {}
     for path in files_of(root):
         rel = path.relative_to(root).as_posix()
         for name in {clean(rel), clean(os.fsencode(rel).decode("utf-8", "replace"))}:
             real.setdefault(checker.hide(name), []).append(rel)
-    place = place if place in real else place.removesuffix(" (old version)")  # the history step gives this name to a file that is not text
-    while place not in real and "!" in place:
-        place = place.rpartition("!")[0]
-    return real.get(place, [])
+    for place in places:
+        at = place if place in real else place.removesuffix(" (old version)")  # the history step gives this name to a file that is not text
+        while at not in real and "!" in at:
+            at = at.rpartition("!")[0]
+        out[place] = real.get(at, [])
+    return out
 
 
 def git(root, *args, seconds=600):
     env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TEMPLATE_DIR": "", "PATH": integrity.safe_path()}
     # With many files, Git starts a clean-up in the background after a commit. It deletes files while our last check reads them.
-    quiet = ["-c", "gc.auto=0", "-c", "maintenance.auto=false"]
+    quiet = ["-c", "gc.auto=0", "-c", "core.fsync=none", "-c", "core.looseCompression=1", "-c", "maintenance.auto=false"]
     try:
         run = subprocess.run(["git", *quiet, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false",
                               "-c", "core.safecrlf=false", *args], cwd=root, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=seconds)
@@ -631,7 +654,7 @@ def chosen(folders):
     return out
 
 
-def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
+def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=(), fresh_read=False):
     """Returns a dict with the result. The folder exists only if no secret was found in it at the end."""
     source = Checker(project, work=work)
     work = source.work
@@ -652,9 +675,12 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
         commit, listing = committed(source, ref)
     work.stage("1. Check the project, with its history" if has_git else "1. Check the project. It has no Git history")
     point = "join" if has_git else "room"
+    if not fresh_read:
+        source.use_memory()  # the last check below reads each file of the copy, also the ones that this check leaves out
     if source.run(point)["verdict"] == "incomplete":
         raise Incomplete(f"The check of the project did not run fully. Run agent-safe check --at {point}, and read the reason.")
     work.doing("Collect the values that must go out, and look for them in the names of all files")
+    source.save_memory()
     values = with_decoded(open_values(source))
     skipped, not_copied = 0, []
     if not has_git:
@@ -858,67 +884,88 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
         if not leave_out:
             opaque.extend(closed)
         drop({*changed, *bad}, closed)
-        # A last check that finds something is repeated with only the files that changed, until it finds nothing. Then comes a new check of the full copy.
-        # Only a check of the full copy, with nothing found, can end this loop.
-        todo, late, touched, rounds = None, set(), set(), []
-        for turn in range(2 * ROUNDS):
-            if todo is None and (late or touched):
-                bad, closed = search(late, touched)
-                late, touched = set(), set()
-                drop({*bad}, closed)  # a mark in the raw bytes of an archive can close it
-                if not leave_out:
-                    opaque.extend(n for n in closed if n not in opaque)
-            full = todo is None
-            work.stage("4. Check the finished copy again" + (f". Round {turn + 1}" if turn else "") if full else f"4. Round {turn + 1}: check {len(todo):,} files that changed or had a finding")
-            work.doing("Write the guide for the agent")
-            guide()
+        # One check reads the full copy. After it, only files with other bytes are read, until nothing new is found.
+        # The end is a proof: each file of the final commit, with exactly these bytes, was read by a last check that found no secret in it.
+        read_now, late, touched, rounds, passed, risks, decided = None, set(), set(), [], {}, {}, set()
+
+        def commit_all(only=None):
+            """A new Git repository with one commit, of all files or only of these. Returns {name: ID of its bytes}."""
             work.doing("Save the copy as a new Git repository")
             repository(root)
-            if full:
+            if only is None:
                 git(root, "add", "-A", "-f")
             else:
-                todo.add(page)
-                (hidden / "names").write_bytes(b"\0".join(os.fsencode(n) for n in sorted(todo)))
+                (hidden / "names").write_bytes(b"\0".join(os.fsencode(n) for n in sorted(only)))
                 git(root, "--literal-pathspecs", "add", "-f", "--pathspec-from-file=" + str(hidden / "names"), "--pathspec-file-nul")
             git(root, "commit", "-q", "--allow-empty", "--no-verify", "-m", f"Clean copy of commit {commit}" if has_git else "Clean copy of a folder without Git")
-            checker, result = check("join", only=todo)
+            rows = (row.split(b"\t", 1) for row in git(root, "ls-tree", "-r", "-z", "--full-tree", "HEAD").split(b"\0") if row)
+            return {os.fsdecode(name): info.split()[2].decode() for info, name in rows}
+        for turn in range(2 * ROUNDS):
+            full = not rounds
+            if full or read_now is None:
+                if late or touched:
+                    bad, closed = search(late, touched)
+                    late, touched = set(), set()
+                    drop({*bad}, closed)  # a mark in the raw bytes of an archive can close it
+                    if not leave_out:
+                        opaque.extend(n for n in closed if n not in opaque)
+                work.stage("4. Check the finished copy again" if full else "4. Prove that each file of the copy was read")
+                work.doing("Write the guide for the agent")
+                guide()
+                listing = commit_all()
+                if not full:
+                    read_now = {n for n, oid in listing.items() if passed.get(n) != oid}
+                    if not read_now:
+                        if git(root, "status", "--porcelain", "--ignored").strip():
+                            raise Incomplete("The copy changed during the work, so it was deleted. Try again.")
+                        break
+            if not full:
+                work.stage(f"4. Round {turn + 1}: check {len(read_now):,} files that changed or had a finding")
+                listing = commit_all(read_now)
+            checker, result = check("join", only=read_now)
             work.doing("Look at the result of the last check")
             seen.append(checker)
-            not_text = checker.not_text
+            if full:
+                not_text = checker.not_text
             learn(checker)
-            flagged = {n.removesuffix(" (old version)").partition("!")[0] for n in checker.flagged}
-            proved = {n: h for n, h in {**proved, **checker.read_old}.items() if clean(n) not in flagged}
             new = fresh(checker)
             secret = [f for f in result["findings"] if f["blocks"] and f["kind"] != "risk" and not is_name(checker, f)]
+            place_of = lambda f: {n.removesuffix(" (old version)").partition("!")[0] for i in [i for i, listed in checker.listed.items() if listed == f["id"]] or [f["id"]] for n, _ in checker.lines_of.get(i, ())} \
+                | {n.removesuffix(" (old version)").partition("!")[0] for n, _ in checker.lines_of.get(f["id"], ())}  # noqa: E731
+            open_files = {n for f in secret for n in place_of(f)}
+            flagged = {n.removesuffix(" (old version)").partition("!")[0] for n in checker.flagged}
+            for n, digest in checker.read_old.items():
+                passed.pop(n, None)
+                proved.pop(n, None)
+                risks.pop(clean(n), None)
+                if clean(n) not in open_files:
+                    passed[n] = listing[n]
+                    if clean(n) not in flagged:
+                        proved[n] = digest
+            for f in result["findings"]:
+                if f["blocks"] and f["kind"] == "risk":
+                    for n in place_of(f):
+                        risks.setdefault(n, {})[f["id"]] = (shown(f["places"][0]["file"]), f["message"])
+                if f["kind"] == "secret" and f["severity"] == "block" and not f["blocks"]:
+                    decided.add(f["id"])
             rounds.append([int(full), len(checker.read_old), len(secret), len(new), 0, 0])
+            read_now = None
             if not secret and not new:
-                if full:
-                    break
-                todo = None
                 continue
             # This check reads more than the first one, so it can find a new value. The value can be in other files too.
             values |= new
             late |= new
-            again = {n for p in checker.flagged for n in raw_names(root, p)}
+            again = {n for p in {*checker.flagged, *open_files} for n in raw_names(root, p)}
             changed = wipe(checker, new, again)
             touched |= {*changed}
             rounds[-1][4] = len(changed)
-            todo = {*changed, *again} if changed else None
             if changed:
+                read_now = {*changed, *again}
                 continue
             if not secret:
-                if not full:
-                    continue
-                bad, closed = search(late, touched)
-                late, touched = set(), set()
-                if not bad and not closed:
-                    break
-                drop({*bad}, closed)
-                if not leave_out:
-                    opaque.extend(n for n in closed if n not in opaque)
                 continue
             found = {p["file"] for f in secret for p in f["places"]}
-            places = {p: real_names(root, checker, p) for p in found}
+            places = real_names(root, checker, found)
             if not leave_out or not all(places.values()):
                 raise Incomplete("A secret is still in the copy, so the copy was deleted. Look at: " + ", ".join(sorted(map(shown, found))[:5]))
             gone = {n for names in places.values() for n in names}
@@ -928,28 +975,25 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
             raise Incomplete("A secret is still in the copy, so the copy was deleted.")
         work.doing("Write the lists for the result")
         not_valid = broken()
-        first = {}  # {name: [ID in Git, SHA-256]}, so that the work can come back without trust in the copy
-        for row in git(root, "ls-tree", "-r", "-z", "--full-tree", "HEAD").split(b"\0"):
-            if row:
-                info, name = row.split(b"\t", 1)
-                name = os.fsdecode(name)
-                first[name] = [info.split()[2].decode(), (checker.checked.get(name) or hashlib.sha256((root / name).read_bytes()).digest()).hex()]
+        # {name: [ID in Git, SHA-256]}, so that the work can come back without trust in the copy
+        first = {name: [oid, (proved.get(name) or hashlib.sha256((root / name).read_bytes()).digest()).hex()] for name, oid in listing.items()}
         os.rename(root, final)
         kept = {}  # each value that stays, wherever a check found it: in the history, in a commit message or in a file that is not in the copy
         if stay | narrow:
             for part in spread(work, places_some, [p.relative_to(final).as_posix() for p in files_of(final)], final, stay | narrow):
                 for v, place in part.items():
                     kept[v] = min(kept.get(v, place), place)
-            for fid, v in checker.value_of.items():  # the place that looks like a secret says more than the first one
-                kept.update({v: (file, line) for file, line in checker.lines_of.get(fid, ())[:1] if v in kept and line and (final / file).is_file()})
-        decided = sum(1 for f in result["findings"] if f["kind"] == "secret" and f["severity"] == "block" and not f["blocks"])
-        return dict(first=first, rounds=rounds, broken=[shown(n) for n in not_valid], guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=decided,
+            for checker in seen:
+                for fid, v in checker.value_of.items():  # the place that looks like a secret says more than the first one
+                    kept.update({v: (file, line) for file, line in checker.lines_of.get(fid, ())[:1] if v in kept and line and (final / file).is_file()})
+        there = {clean(n) for n in listing}
+        return dict(first=first, rounds=rounds, broken=[shown(n) for n in not_valid], guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=len(decided),
                     dirty=[shown(n) for n in dirty], large=[shown(n) for n in large], not_copied=[shown(n) for n in not_copied],
                     history=[shown(n) for n in history], closed=[shown(n) for n in opaque], closed_stay=not leave_out, not_text=not_text,
                     nested=[] if has_git else [shown(clean(n)) for n in source.nested],
                     blanked={shown(n): c for n, c in blanked.items() if n not in dirty},
                     names=sorted((shown(file), line) for file, line in kept.values()),
-                    risks=[(shown(f["places"][0]["file"]), f["message"]) for f in result["findings"] if f["blocks"] and f["kind"] == "risk"])
+                    risks=sorted({row for n, rows in risks.items() if n in there for row in rows.values()}))
     finally:
         shutil.rmtree(hidden, ignore_errors=True)
         for state in states:

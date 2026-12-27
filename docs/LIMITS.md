@@ -54,6 +54,7 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 23. `move-out` moves certain secrets only. With `--possible`, it also moves texts that only look like a secret. It does not start the program, so a person must test it.
 24. `move-out` gives each variable the full value. If a variable is missing, PHP gets `false` and Node gets `undefined`. Python, shell and Docker Compose stop with an error.
 25. `move-out` cannot know if a JavaScript file goes to the browser. It looks at the folder and the code. Look at each changed `.js` file.
+26. A program that runs as your user can write a false memory of the last check. Then `report` does not read a file that has a secret. If you do not trust the computer, use `--fresh`. `check` for programs and pipelines never uses the memory, and the last check of a clean copy does not use it.
 
 ## What it does not do
 

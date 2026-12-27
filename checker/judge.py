@@ -849,6 +849,13 @@ def mask(value):
     return "[hidden]"
 
 
+def name_class(file):
+    """All that the readers and the scanner see of a name. Two equal files with the same class have the same result, so one of them is read.
+    Each rule that looks at a name must be in here. A test compares this list with the code."""
+    last = file.rsplit("/", 2)[-2:]
+    return (*last, *(bool(rule.search(file)) for rule in (TEST_FOLDER, TEST_PATH, TRANSLATION, RANDOM_IS_NORMAL, forms.CHAT)), file.startswith(".git/"), file.startswith("("))
+
+
 def check_hit(rule, match, value, file):
     """The level of a hit of Betterleaks, or None for a label."""
     if label(rule, match, value, file):

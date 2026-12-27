@@ -109,7 +109,7 @@ def copy(a, work):
     work.doing("Look at the state of the project")
     mark = flow.mark(checker) if a.ref == "HEAD" else ""  # before the copy: a change during the work must count as a change. A copy of an old commit is never "up to date"
     begin_ = time.monotonic()
-    r = cleancopy.make(a.project, a.out, a.ref, work, a.leave_out, a.without)
+    r = cleancopy.make(a.project, a.out, a.ref, work, a.leave_out, a.without, a.fresh)
     seconds = round(time.monotonic() - begin_)
     checker.values = r.pop("values")
     folder = flow.safe_path(checker, r.pop("place"))
@@ -204,7 +204,7 @@ def move(a, work):
     if a.undo:
         files, stay = moveout.undo(checker)
         if not stay:
-            checker._save(flow.FILE, {k: v for k, v in flow.load(checker).items() if k not in ("moved", "tested")})
+            checker._save(flow.FILE, {k: v for k, v in flow.load(checker).items() if k not in ("moved", "tested", "left")})
         work.close()
         print(f"Back as before: {len(files)} files." + "".join(f"\n    {checker.safe_name(n)}" for n in files))
         if stay:
@@ -221,6 +221,7 @@ def move(a, work):
     checker._save(flow.FILE, {**flow.load(checker), "move": now})
     place = moveout.apply(checker, items, wanted) if a.apply and not late and items else None
     if place:
+        checker._save(flow.FILE, {**flow.load(checker), "left": len(person) + packages})
         flow.note(checker, "moved")
     work.close()
     print(f"{'Moved' if place else 'Can move'} out of the code: {sum(i['count'] for i in items):,} lines in {len(items):,} files, with {len(wanted):,} variables")
@@ -329,6 +330,8 @@ def main():
     y.add_argument("--ref", default="HEAD", help="the branch or commit to copy. Default: HEAD")
     y.add_argument("--leave-out", action="store_true", help="if a file cannot be cleaned, leave it out of the copy. Without this, there is no copy")
     y.add_argument("--without", action="append", default=[], metavar="FOLDER", help="leave out a folder or file that the agent does not need, such as app/tmp. You can use it more than one time")
+    for command in (r, y):
+        command.add_argument("--fresh", action="store_true", help="read each file again, also the ones that did not change after the last check")
     y.add_argument("--quiet-next", action="store_true", help=argparse.SUPPRESS)  # for the menu
     y.add_argument("--stages", action="store_true", help=argparse.SUPPRESS)  # for the page with the button
     x = sub.add_parser("fix", help="open the last report in the browser, with a button that makes a clean copy")
@@ -435,7 +438,10 @@ def main():
                 raise Incomplete("Write the report to a file outside the project. Use --out.")
             work.doing("Look at the state of the project")
             mark = None if a.json else flow.mark(checker)  # before the check: a change during the check must count as a change
+            if not a.fresh:
+                checker.use_memory()
             result = checker.run("join")
+            checker.save_memory()
             work.doing("Write the report")
             data = report.build(result, checker.safe_name(checker.root.name))
             work.finish()
@@ -467,6 +473,8 @@ def main():
                            "person": "\nNext:   open the report. A person looks at each possible issue. It has the repairs too."}.get(data["answer"], "\nNext:   open the report. For each group it has the repairs, the most secure one first."))
                 else:
                     print(f"Can an AI agent use this project? {data['answer_text']}\n{c['sure']} certain issues, {c['possible']} possible issues.")
+                if checker.reused:
+                    print(f"{checker.reused:,} files are the same as in an earlier check that found nothing in them, so they were not read again. To read all: --fresh")
                 print(f"Report: {checker.safe_name(str(out))}")
                 if not a.quiet_next:
                     print("Next:   agent-safe open PROJECT shows the next step, now or later. It works over SSH too")

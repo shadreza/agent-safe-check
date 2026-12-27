@@ -113,9 +113,14 @@ class Readers:
         self.place.clear()
         self.load = [0] * self.count
 
-    def spread(self, function, names, *args):
+    def spread(self, function, names, *args, key=None):
         """Call function(names, *args) for parts of the names, in all readers. Gives each result with its number of names."""
-        parts = [names[i::self.count * 12] for i in range(self.count * 12)]  # small parts, so that one large file does not stop the count
+        if key:  # equal files go to the same reader, so that it can remember them
+            parts = [[] for _ in range(self.count * 12)]
+            for n in names:
+                parts[key(n) % len(parts)].append(n)
+        else:
+            parts = [names[i::self.count * 12] for i in range(self.count * 12)]  # small parts, so that one large file does not stop the count
         futures = [(self.pools[i % self.count].submit(function, part, *args), len(part)) for i, part in enumerate(parts) if part]
         for future, count in futures:
             yield future.result(), count

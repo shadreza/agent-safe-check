@@ -430,9 +430,9 @@ class Fix(test_checker.Case):
         self.no_git()
         seen, real = [], core.Checker.read
 
-        def read(checker, name, data, extra=None, group=None, count=True):
+        def read(checker, name, data, extra=None, group=None, count=True, also=()):
             seen.append((name, bool(group)))
-            return real(checker, name, data, extra, group, count)
+            return real(checker, name, data, extra, group, count, also)
         with mock.patch.dict(os.environ, self.env), mock.patch.object(core.Checker, "read", read):
             cleancopy.make(self.repo, self.out)
         self.assertEqual({n: (seen.count((n, False)), seen.count((n, True))) for n in names}, {n: (2 if n == "m/f0.py" else 1, 1) for n in names})
@@ -473,7 +473,7 @@ class Fix(test_checker.Case):
         work.readers = readers.start()
         self.addCleanup(work.close)
 
-        def die(*_):
+        def die(*_, **more):
             for pool in work.readers.pools:
                 for process in list(pool._processes.values()):
                     process.kill()
@@ -518,8 +518,8 @@ class Fix(test_checker.Case):
             self.write(name, "x\n")
         checker = mock.Mock(hide=lambda text: text)
         for place, name in (("b.zip!conf.py", "b.zip"), ("a!b.zip!x!y.py", "a!b.zip"), ("c.py (old version)", "c.py"), ("b.zip!in.zip!z (old version)", "b.zip")):
-            self.assertEqual(cleancopy.real_names(self.repo, checker, place), [name])
-        self.assertEqual(cleancopy.real_names(self.repo, checker, "(commit message)"), [])
+            self.assertEqual(cleancopy.real_names(self.repo, checker, [place]), {place: [name]})
+        self.assertEqual(cleancopy.real_names(self.repo, checker, ["(commit message)"]), {"(commit message)": []})
 
     def test_archive_that_grows_too_much(self):
         import gzip

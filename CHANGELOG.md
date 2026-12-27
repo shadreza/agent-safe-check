@@ -1,5 +1,20 @@
 # Changes
 
+## 0.20.0, 2026-12-28
+
+**A clean copy needs much less time.** In a test with the same files six times, as many old projects have them, a copy needed 0:42 and not 2:11 with version 0.16.0. Both copies were the same, byte for byte, except for the marks and the guide.
+
+- Equal files are read one time. The result goes to all their names. A test proves that the findings are the same as before.
+- The full copy is checked one time. After a repair, only files with other bytes are read. At the end, the tool proves that each file of the final commit, with exactly these bytes, was read by a last check that found no secret.
+- `report` and `clean-copy` remember which files had no finding, for 7 days and only for the same version of the tool. They do not read such a file again if its bytes are the same. The memory has hashes only. `--fresh` reads all files. The last check of a copy never uses this memory.
+- After a finding, the tool looks through the names of all files one time, not one time for each place.
+
+**Repaired, from attack run 16** (44 ideas, 3 holes, none high):
+
+- An agent could give its files an old time, and then the menu said that nothing changed in the copy. The menu now uses a time that a normal program cannot set.
+- After `move-out`, the menu said that the secrets left the code, also if some places still wait for a person. It now says how many.
+- The starter of the locked vault refuses names of variables that can change how a program starts, such as `LD_PRELOAD`.
+
 ## 0.19.0, 2026-12-27
 
 **The tool now always says what to do now, and what not to do.**

@@ -36,7 +36,7 @@ def best(info):
     if copy and info.get("worked"):
         return "back", f"Something changed {info['worked']:,} files or folders in the copy. This looks like the work of the agent, and it is not in your project yet."
     if moved and not info.get("tested"):
-        return "test", "The secrets left the code. Only a test shows that the program still works."
+        return "test", (f"{info['left']:,} places still have a secret, because only a person can change them. The other secrets left the code. " if info.get("left") else "The found secrets left the code. ") + "Only a test shows that the program still works."
     if not check:
         return "report", "Nobody knows yet what is in this project. The check finds it, and it only reads."
     if copy and not copy["changed"] and copy["time"] > max(brought, moved):

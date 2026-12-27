@@ -95,7 +95,12 @@ The project never changes. The tool writes a new folder, and blanks the secrets 
 3. Read only the files that changed, or that had a finding. Repeat until nothing is found.
 4. Search the full copy for each value, then read the full commit one time as the last check.
 
-If the last check finds something, the tool repairs it and checks again, but only the files that changed or had a finding. When this finds nothing new, the tool searches for the late values and checks the full copy again. This check reads only the bytes that no last check read before. Only a check of the full copy that finds nothing can end the work.
+If the last check finds something, the tool repairs it, and then reads only the files that have other bytes now. This repeats until nothing new is found.
+At the end, the tool compares the final commit with its list: each file, with exactly these bytes, was read by a last check that found no secret in it. If one file is not on the list, it is read first.
+
+Many projects have the same file in many folders. The tool reads the bytes one time, if the names mean the same for its rules. Tests prove that the result does not change.
+
+`report` and `clean-copy` also remember the hashes of files without a finding, for 7 days. The last check of a copy does not use this memory.
 
 A text that only looks like a secret stays if it is made of words and the code declares it as a class, function or variable. To blank such a name breaks the program. The command lists each one.
 A certain secret never stays because of its name.

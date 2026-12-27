@@ -6,6 +6,7 @@ Security rules for this file (docs/HOW-IT-WORKS.md gives the reasons):
   change the result.
 - Fail closed: if a part of the check did not run, the result is "incomplete".
 """
+import collections
 import datetime as dt
 import hashlib
 import hmac
@@ -64,6 +65,19 @@ def clean(value):
     return "".join(c if c.isprintable() else "?" for c in str(value))
 
 
+MEMORY, MEMORY_DAYS = "read.bin", 7
+
+
+class _Memory:
+    """The memory has no names, only their IDs."""
+
+    def __init__(self, checker, rows):
+        self.checker, self.rows = checker, rows
+
+    def get(self, name):
+        return self.rows.get(bytes.fromhex(self.checker.ident("read", os.fsencode(name))))
+
+
 class Checker:
     def __init__(self, project, name=None, decisions_of=None, work=None):
         self.work = work or live.Work()  # it records the steps, and can show them
@@ -112,11 +126,44 @@ class Checker:
         self.checked = {}  # {file: hash of the bytes that were read}, so that a clean copy does not read the same bytes again
         self.flagged = set()  # files with a secret finding, also a decided one
         self.known_good = {}  # like `checked`, from an earlier check: the reader and the scanner leave out a file with exactly these bytes
+        self.memory_time = 0  # when the first check of the memory was
+        self.reused = 0  # files that this check did not read again
         self.lines_of = {}  # {ID: [(file, line)]}, for a clean copy only: a file name can have a secret in it
         self.read_old = {}  # like `checked`, for the old versions of files
         self.known_old = {}  # like `known_good`, for the old versions. A clean copy uses it: its commit has one version of each file
         self.only = None  # the names of the files to read, or None for all
         self.listed = {}  # value in a long list: the ID of the list
+
+    # ---- the memory of the last check: which files had no finding ----------------------------
+    def _memory_head(self):
+        """The memory is only for exactly this version of the tool, with its rules and its scanner."""
+        return hashlib.sha256((integrity.ROOT / "SHA256SUMS").read_bytes() + (integrity.ROOT / "VERSION").read_bytes()).digest()
+
+    def use_memory(self):
+        """Do not read a file again if the last check read exactly these bytes in it, and found nothing. The risk rules still look at each file.
+        A file with a finding is always read again. After some days, all files are read again."""
+        try:
+            data = (self.state / MEMORY).read_bytes()
+        except OSError:
+            return
+        begin = int.from_bytes(data[32:40]) if len(data) >= 40 else 0
+        if data[:32] != self._memory_head() or not 0 <= time.time() - begin < MEMORY_DAYS * 86400 or (len(data) - 40) % 40:
+            return
+        self.memory_time = begin
+        self.known_good = _Memory(self, {data[at:at + 8]: data[at + 8:at + 40] for at in range(40, len(data), 40)})
+
+    def save_memory(self):
+        """Hashes only: no name and no value. Nothing is saved after a check that did not run fully."""
+        if any(not p.startswith("Not a Git repository") for p in self.problems) or self.only is not None:
+            return
+        bad = self.flagged | {p["file"] for p in self.labels}
+        bad |= {n.rpartition("!")[0] for n in bad if "!" in n}
+        out = [self._memory_head(), (self.memory_time or int(time.time())).to_bytes(8)]
+        out += [bytes.fromhex(self.ident("read", os.fsencode(n))) + digest for n, digest in self.checked.items() if clean(n) not in bad]
+        fd, new = tempfile.mkstemp(dir=self.state, prefix=".new-")
+        with os.fdopen(fd, "wb") as f:
+            f.write(b"".join(out))
+        os.replace(new, self.state / MEMORY)
 
     # ---- identity and decisions -------------------------------------------------
     def _key(self):
@@ -296,7 +343,7 @@ class Checker:
         self.value_of[self.ident("secret", value)] = value
         self.add(self.ident("secret", value), "secret", rule, "block", MESSAGES[level], place, level == "sure")
 
-    def read(self, name, data, extra=None, group=None, count=True):
+    def read(self, name, data, extra=None, group=None, count=True, also=()):
         """Find secrets from the context: sentences, tables, login calls and encoded values.
         `group` is a random mark for the old versions of files: a line that was there before is not read again."""
         limit = min(FILE_SECONDS, max(0, READ_SECONDS - self.read_time))
@@ -306,9 +353,10 @@ class Checker:
             if found is None:
                 self.problems.append(f"The reader needed too much time for: {clean(name)}")
             for v in found or []:
-                self.add_secret(v.rule, v.value, v.level, dict(file=clean(name), line=v.line + 1, **(extra or {})))
+                for one, more in ((name, extra), *also):  # `also`: the same bytes with other names of the same class
+                    self.add_secret(v.rule, v.value, v.level, dict(file=clean(one), line=v.line + 1, **(more or {})))
             if count:
-                self.work.tick(1, len(data))
+                self.work.tick(1 + len(also), len(data) * (1 + len(also)))
             self.read_time += seconds / (many.count if many else 1)
             if self.read_time > READ_SECONDS:
                 raise Incomplete("The project has too much text for the reader. It stopped.")
@@ -458,6 +506,8 @@ class Checker:
 
         self.work.step("history-context", sum(len(names[o]) for o in wanted), "old versions", weight)
 
+        versions = collections.Counter(n for o in wanted for n in names[o])  # the reader skips a line that an older version of the file had, so only files with one version share a reading
+
         def blobs():
             for start in range(0, len(wanted), 500):
                 out = self.git("cat-file", "--batch", stdin="\n".join(wanted[start:start + 500]).encode() + b"\n")
@@ -467,6 +517,7 @@ class Checker:
                     oid, _, size = out[at:end].split()
                     data = out[end + 1:end + 1 + int(size)]
                     at = end + 2 + int(size)
+                    groups = {}
                     for name, meta in names[oid.decode()].items():
                         if rules.is_secret_file(name) and rules.is_settings_file(name):
                             self.settings[name] = self.settings.get(name, True) and not self.unknown_settings(data)
@@ -476,7 +527,9 @@ class Checker:
                         if self.known_old.get(name) == self.read_old[name]:
                             self.work.tick(1, len(data))
                         else:
-                            self.read(name, data, meta, mark)
+                            groups.setdefault(judge.name_class(name) if versions[name] == 1 else name, []).append((name, meta))
+                    for (one, more), *others in groups.values():
+                        self.read(one, data, more, mark, also=others)
                     if b"PK\5\6" in data[-66_000:]:
                         self.check_zip(name, data, dict(file=clean(name), **meta))
                     if b"\0" in data or rules.starts_like_binary(data):
@@ -701,19 +754,19 @@ class Checker:
                     self.work.tick(1, link[2])
                     continue
                 data = self.check_file(path, rel)
-                if data is not None and not self.text_file:
-                    first = self.contents.setdefault((hashlib.sha256(data).digest(), rel.split("/")[-2:][0], rel.split("/")[-1], bool(judge.TEST_FOLDER.search(rel)), bool(judge.TRANSLATION.search(rel))), rel)
-                    if link:
-                        self.linked[link] = first
-                    if first != rel:
-                        self.same.setdefault(first, []).append(rel)
-                        self.work.tick(1, len(data))
-                        continue
                 if data is None:
                     self.work.tick()  # a link, or a file with a note in the report
                     continue
                 self.checked[rel] = hashlib.sha256(data).digest()
                 if self.known_good.get(rel) == self.checked[rel]:
+                    self.reused += 1
+                    self.work.tick(1, len(data))
+                    continue
+                first = self.contents.setdefault((self.checked[rel], judge.name_class(rel)), rel)
+                if link and not self.text_file:
+                    self.linked[link] = first
+                if first != rel:  # many projects have the same file in many folders
+                    self.same.setdefault(first, []).append(rel)
                     self.work.tick(1, len(data))
                     continue
                 yield rel, data
@@ -753,6 +806,8 @@ class Checker:
         for first, more in self.same.items():
             names.setdefault(clean(first), []).extend(more)
         for item in list(self.found.values()):
+            if item["kind"] != "secret":
+                continue  # each file had its own look for the other rules
             for place in [p for p in item["places"] if p["file"] in names and not p.get("commit")]:
                 for name in names[place["file"]]:
                     self.add(item["id"], item["kind"], item["rule"], item["severity"], item["message"], dict(place, file=clean(name)), item["sure"])

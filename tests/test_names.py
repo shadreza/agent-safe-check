@@ -144,10 +144,10 @@ class Names(test_checker.Case):
         self.no_git()
         seen, real, run = [], core.Checker.read, core.Checker.run
 
-        def read(checker, name, data, extra=None, group=None, count=True):
+        def read(checker, name, data, extra=None, group=None, count=True, also=()):
             if group:
-                seen.append((name, value.encode() in data))
-            return real(checker, name, data, extra, group, count)
+                seen.extend((n, value.encode() in data) for n in (name, *(a for a, _ in also)))
+            return real(checker, name, data, extra, group, count, also)
 
         def blind(checker, point, base=None):  # as if only the last check sees the value
             result = run(checker, point, base)
@@ -188,12 +188,11 @@ class Names(test_checker.Case):
             return cleancopy.make(self.repo, self.out, leave_out=True), found, seen
 
     def test_last_check_repeats_on_changed_files_only(self):
-        """Many finds, one after the other, need two checks of the full copy: the first one and the one at the end."""
+        """Many finds, one after the other, need one check of the full copy. After it, only files with other bytes are read."""
         r, found, seen = self.slow_finds(4)
-        self.assertEqual([seen[0], seen[-1]], [None, None])
-        self.assertEqual(seen.count(None), 2)
+        self.assertEqual((seen[0], seen.count(None)), (None, 1))
         self.assertGreater(len(seen), 4)
-        for only in seen[1:-1]:
+        for only in seen[1:]:
             self.assertFalse({f"m/f{n}.py" for n in range(4)} & only)
         self.assertEqual([row[0] for row in r["rounds"]], [int(s is None) for s in seen])
         self.assertEqual(r["rounds"][-1][2:], [0, 0, 0, 0])

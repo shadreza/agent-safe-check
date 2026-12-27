@@ -146,7 +146,7 @@ def state(checker):
     leftover = any(checker.root.parent.glob(".agent-safe-copy-*"))
     number = lambda k: data[k] if isinstance(data.get(k), (int, float)) else 0  # noqa: E731
     copied = data["copy"]["time"] if data["copy"] else 0
-    notes = dict(moved=number("moved"), brought=number("brought"), tested=number("tested") >= number("moved") > 0, looked=number("looked") >= copied > 0,
+    notes = dict(moved=number("moved"), left=int(number("left")), brought=number("brought"), tested=number("tested") >= number("moved") > 0, looked=number("looked") >= copied > 0,
                  worked=newer(Path(data["copy"]["folder"]), max(copied, number("brought"))) if data["copy"] and data["copy"].get("back") else 0)
     return dict(name=checker.safe_name(checker.root.name), path=checker.safe_name(str(checker.root)), git=bool(checker.git_dir()), leftover=leftover, leftovers=leftovers(checker), check=data["check"], copy=data["copy"], **notes)
 
@@ -158,7 +158,8 @@ def newer(folder, then):
         dirs[:] = [d for d in dirs if d not in core.SKIP_DIRS and d != ".git"]
         for n in (*names, *dirs):
             try:
-                count += os.lstat(os.path.join(at, n)).st_mtime > then + 1
+                i = os.lstat(os.path.join(at, n))
+                count += max(i.st_mtime, i.st_ctime) > then + 1  # an agent can set the first time back, but not the second one
             except OSError:
                 pass
     return count
