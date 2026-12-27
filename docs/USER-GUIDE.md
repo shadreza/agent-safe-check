@@ -108,13 +108,14 @@ Think of a photocopy with black bars.
 ```sh
 agent-safe clean-copy PROJECT                 # makes PROJECT-clean beside the project
 agent-safe clean-copy PROJECT --out FOLDER --ref BRANCH
+agent-safe clean-copy PROJECT --without app/tmp --without logs   # folders that the agent does not need
 ```
 
 - The copy has the committed files only. It has no old Git history and no secret files.
 - A project without Git: the copy has the files as they are now. Folders such as `node_modules` stay out, so install the packages again.
 - Each found secret is `REDACTED`. The command shows these files, because their code can need a change.
 - A name in the code that looks like a secret stays, and the command lists it. Look at each one before an agent uses the copy.
-- In a terminal you see a short result. All lists are on a page in `~/agent-safe-reports`, with the name `PROJECT-copy-NUMBER.html`.
+- In a terminal you see a short result. All lists are on a page in `~/agent-safe-reports`, with the name `PROJECT-NUMBER-copy.html`.
 - If a secret is still there at the end, the tool deletes the copy. With `--leave-out`, it leaves out only the file with this secret, and names it.
 - A value with a decision of a person stays in the copy. The command shows how many.
 

@@ -7,19 +7,22 @@ So a person can stop, come back later, and continue. The mark shows if the proje
 - The mark is one hash of names, sizes and times. It does not contain a name.
 - A path that contains a found secret is not saved.
 """
-import getpass
 import hashlib
 import json
 import os
+import pwd
+import re
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 from . import core, integrity
 
 PROGRAM = Path(__file__).resolve().parent.parent / "agent-safe"
 FILE = "last.json"
+LEFTOVERS = {"tmp", "temp", "cache", ".cache", "logs", "backup", "backups", "coverage", "graphify-out"}
 PORT = 47600  # the first port for the page, if the browser is on a different computer
 
 
@@ -44,8 +47,24 @@ def _mark(checker):
     if checker.git_dir():
         h.update(checker.git("rev-parse", "HEAD", ok=(0, 128)) + checker.git("for-each-ref") + checker.git("ls-files", "-s", "-z"))
         h.update(checker.git("config", "--list", "--includes", "-z"))
+        for folder, dirs, names in os.walk(checker.git_dir()):  # hooks, logs of lost commits, settings, and texts that an agent can read
+            if Path(folder) == checker.git_dir():
+                dirs[:] = [d for d in dirs if d != "objects"]  # the commits are above
+                names = [n for n in names if n != "index"]  # Git writes it again at each "git status". Its content is above
+            dirs.sort()
+            for n in sorted(names):
+                if not n.endswith(".lock"):
+                    path = os.path.join(folder, n)
+                    try:
+                        i = os.lstat(path)
+                        h.update(os.fsencode(f"{path}\0{i.st_size}\0{i.st_mode}\0{i.st_mtime_ns}\0"))
+                    except OSError:
+                        pass
+    h.update(os.fsencode("\0".join(sorted(checker.skipped))))
     path = checker.state / "decisions.json"
     h.update(path.read_bytes() if path.exists() else b"")
+    kinds = checker._json("known.json")  # a decision ends at its date, also if no file changes
+    h.update(json.dumps(sorted((fid, checker.valid(d, kinds.get(fid))) for fid, d in checker._json(checker.decisions).items())).encode())
     checker.problems[:] = problems  # the check itself says what it cannot read
     return h.hexdigest()
 
@@ -68,7 +87,9 @@ def remember(checker, **news):
 
 def safe_path(checker, path):
     """The path, or None if a found secret is in it."""
-    return str(path) if checker.safe_name(str(path)) == str(path) else None
+    text = str(path)
+    plain = urllib.parse.unquote(text)  # %40 is @
+    return text if checker.safe_name(text) == text and checker.safe_name(plain) == core.clean(plain) else None
 
 
 def state(checker):
@@ -84,8 +105,23 @@ def state(checker):
         data["check"]["page"] = None
     if data["copy"] and not Path(data["copy"].get("folder") or "/no/folder").is_dir():
         data["copy"] = None
+    checker.safe_name(checker.root.name)  # now hide() is ready
     leftover = any(checker.root.parent.glob(".agent-safe-copy-*"))
-    return dict(name=checker.safe_name(checker.root.name), path=checker.safe_name(str(checker.root)), git=bool(checker.git_dir()), leftover=leftover, check=data["check"], copy=data["copy"])
+    return dict(name=checker.safe_name(checker.root.name), path=checker.safe_name(str(checker.root)), git=bool(checker.git_dir()), leftover=leftover, leftovers=leftovers(checker), check=data["check"], copy=data["copy"])
+
+
+def leftovers(checker, most=4):
+    """(folder, number of files) of folders that an agent often does not need. Only by their name, so a person must decide."""
+    out = []
+    for folder, dirs, _ in os.walk(checker.root):
+        for d in [d for d in dirs if d.lower() in LEFTOVERS and not (Path(folder) / d).is_symlink()]:
+            dirs.remove(d)
+            path = os.path.join(folder, d)
+            name, count = os.path.relpath(path, checker.root), sum(len(n) for _, _, n in os.walk(path))
+            if count and "," not in name and checker.hide(core.clean(name)) == name:
+                out.append((count, name))
+        dirs[:] = [d for d in dirs if d not in core.SKIP_DIRS]
+    return [(name, count) for count, name in sorted(out, reverse=True)[:most]]
 
 
 def ask(root):
@@ -140,9 +176,10 @@ def tunnel(port):
     """The command for the other computer. SSH makes a closed pipe, so the page does not need to be open to the network."""
     part = os.environ.get("SSH_CONNECTION", "").split()
     try:
-        user = getpass.getuser()
+        user = pwd.getpwuid(os.getuid()).pw_name  # not from a variable, because a project can set it
     except (OSError, KeyError):
-        user = "USER"
+        user = ""
+    user = user if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,60}", user) else "USER"
     good = len(part) == 4 and part[3].isdigit() and all(c in "0123456789abcdefABCDEF.:%" or c.isalnum() for c in part[2])
     host, ssh_port = (part[2], part[3]) if good else ("THIS-COMPUTER", "22")
     return f"ssh -N -o ExitOnForwardFailure=yes -L {port}:127.0.0.1:{port}" + (f" -p {ssh_port}" if ssh_port != "22" else "") + f" {user}@{host}"

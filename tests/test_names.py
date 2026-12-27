@@ -78,7 +78,7 @@ class Names(test_checker.Case):
             self.write(f"libtanuki2-1.0/src/f{n}.c", f"int f{n}(void) {{ return libtanuki2_init({n}) + libtanuki2(); }}\n")
         self.write("libtanuki2-1.0/tests/auth.c", 'static const char *PASSWORD = "libtanuki2";\nint x;\n')
         self.no_git()
-        self.copy("--leave-out")
+        self.copy("--leave-out", code=1)  # it is listed
         self.assertEqual((self.out / "libtanuki2-1.0/tests/auth.c").read_text(), 'static const char *PASSWORD = "REDACTED";\nint x;\n')
         self.assertIn("libtanuki2()", (self.out / "libtanuki2-1.0/src/f3.c").read_text())
         shutil.rmtree(self.out)

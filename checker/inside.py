@@ -14,9 +14,11 @@ import zipfile
 import zlib
 
 MOST = 300_000_000  # bytes for one file, with all its parts
+PART = 50_000_000  # bytes for one part. A search needs several copies of it in memory, in each reader
 DEPTH = 4
 CLOSED = (b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07", b"\x28\xb5\x2f\xfd")  # 7z, rar, zstd: our Python cannot open them
-STREAMS = ((b"\x1f\x8b", lambda f: gzip.GzipFile(fileobj=f)), (b"BZh", bz2.BZ2File), (b"\xfd7zXZ", lzma.LZMAFile))
+STREAMS = ((b"\x1f\x8b", lambda f: gzip.GzipFile(fileobj=f)), (b"BZh", bz2.BZ2File), (b"\xfd7zXZ", lzma.LZMAFile), (b"\x5d\0\0", lzma.LZMAFile))
+ZLIB = (b"\x78\x01", b"\x78\x5e", b"\x78\x9c", b"\x78\xda")
 STORE_FOLDERS = {".git", ".hg", ".svn", ".bzr", ".jj", "_darcs"}
 STORE_OBJECT = re.compile(r"(?:^|/)objects/(?:[0-9a-f]{2}/[0-9a-f]{38}(?:[0-9a-f]{24})?|pack/[^/]+)$")
 BAD = (zipfile.BadZipFile, tarfile.TarError, zlib.error, lzma.LZMAError, OSError, EOFError, ValueError, RuntimeError, NotImplementedError, LookupError, MemoryError)
@@ -44,14 +46,33 @@ def is_zip(data):
     return b"PK\5\6" in data[-66_000:] and (data[:2] == b"PK" or b"PK\3\4" in data)
 
 
+def hidden_part(data):
+    """Does this zip have a part that is not in its list? A program reads the last list only, so a zip before a second zip is invisible.
+    The data is there, and a person or an agent can read it."""
+    if not is_zip(data):
+        return False
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            seen = sorted((i.header_offset, i.header_offset + 30 + int.from_bytes(data[i.header_offset + 26:i.header_offset + 28], "little")
+                           + int.from_bytes(data[i.header_offset + 28:i.header_offset + 30], "little") + i.compress_size) for i in z.infolist())
+    except BAD:
+        return True
+    at = 0
+    for begin, end in [*seen, (len(data), len(data))]:  # a zip inside a part is no problem: it is read with this part
+        if data.find(b"PK\3\4", at, max(at, begin)) >= 0:
+            return True
+        at = max(at, end)
+    return False
+
+
 def parts(data, depth=0, room=None):
     """(name, content) of each part of an archive, also of an archive in it. Nothing for a normal file."""
     room = room if room is not None else [MOST]
 
     def take(stream):
-        out = stream.read(room[0] + 1)
+        out = stream.read(min(PART, room[0]) + 1)
         room[0] -= len(out)
-        if room[0] < 0:
+        if room[0] < 0 or len(out) > PART:
             raise Closed
         return out
     if data.startswith(CLOSED):
@@ -61,7 +82,22 @@ def parts(data, depth=0, room=None):
         found = []
         if kind:
             found = [("", take(kind(io.BytesIO(data))))]
+        elif data.startswith(b"!<arch>\n"):  # a .deb package, or a library of a compiler
+            at = 8
+            while at + 60 <= len(data):
+                size = int(data[at + 48:at + 58])
+                yield from more(data[at:at + 16].decode("latin-1").strip(), take(io.BytesIO(data[at + 60:at + 60 + size])), depth, room)
+                at += 60 + size + size % 2
+        elif data.startswith(b"#!") and (at := data.find(b"\x1f\x8b\x08")) > 0:  # an installer: a script with an archive behind it
+            found = [("", take(gzip.GzipFile(fileobj=io.BytesIO(data[at:]))))]
+        elif data.startswith(ZLIB):
+            try:
+                found = [("", take(io.BytesIO(zlib.decompressobj().decompress(data, PART + 1))))]
+            except zlib.error:
+                pass  # two letters are not enough to say that this is an archive
         elif is_zip(data):
+            if hidden_part(data):
+                raise Closed
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 for info in z.infolist():
                     if info.flag_bits & 1:
@@ -71,6 +107,8 @@ def parts(data, depth=0, room=None):
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as t:
                 for info in t:
                     yield from more(info.name, take(t.extractfile(info)) if info.isreg() else b"", depth, room)
+        elif data.startswith(b"PK\3\4"):
+            raise Closed  # a zip without its end
         for name, content in found:
             yield from more(name, content, depth, room)
     except BAD:

@@ -126,7 +126,7 @@ def forms(value):
     if len(value) >= 8:
         texts |= {base64.b64encode(raw).decode(), base64.urlsafe_b64encode(raw).decode(), base64.b64encode(raw).decode().rstrip("="), raw.hex()}
     out = {t.encode("utf-8", "surrogatepass"): BLANK.encode() for t in texts}
-    out.update({value.encode(code, "surrogatepass"): BLANK.encode(code) for code in ("utf-16-le", "utf-16-be")})
+    out.update({t.encode(code, "surrogatepass"): BLANK.encode(code) for t in texts for code in ("utf-16-le", "utf-16-be")})
     return out
 
 
@@ -134,7 +134,7 @@ NAME = re.compile(r"(?:x?\$|\^)?((?:\w+::)*(\w+))(?:-|\.\d)?", re.A)
 SHORT_NAME = re.compile(r"[a-z]{4,}\d{1,3}")  # libssh2, error500
 MANY_FILES = 20
 # The name of a class can be longer: "ListItems" is a part of "class ApiV1ListItemsResponse". The last one is PHP: use A\B as Name;
-DECLARED = (rb"\b(?:class|interface|trait)\s+\w{0,100}%s|(?:\b(?:enum|struct|function|func|fn|def|define)\s+|(?<!\w)\$|->|::)%s\b|\b%s\("
+DECLARED = (rb"\b(?:class|interface|trait)\s+\w{0,100}%s|(?:\b(?:enum|struct|function|func|fn|def|define)\s+|(?<!\w)\$|(?<=[\w)\]])->|(?<=\w)::)%s\b|\b%s\("
             rb"|\buse\s+[\w\\]{1,200}\s+as\s+%s;")
 
 
@@ -149,20 +149,43 @@ def name_in(value):
     return name if pieces and len(name) >= 5 and not name.isdigit() and len(name) >= 2.5 * len(pieces) and max((len(p) for p in pieces if p.isdigit()), default=0) <= 5 else None
 
 
+IN_COMMENT = re.compile(r"^\s*\*|//|/\*|(?:^|\s)#(?!define)")
+
+
+def places_some(names, root, wanted):
+    """{value: (file, line)} of the first place of each value in these files."""
+    out = {}
+    finder = Finder(wanted)
+    for rel in names:
+        data = (root / rel).read_bytes()
+        for v in finder.near(data):
+            place = rel, data.count(b"\n", 0, data.find(finder.raws[v])) + 1
+            out[v] = min(out.get(v, place), place)
+    return out
+
+
+NO_PROGRAM = (".json", ".xml", ".sql", ".svg", ".lock", ".map", ".plist", ".xlf", ".xliff", ".po", ".resx", ".tf", ".css")
+
+
 def names_some(names, root, wanted):
-    """{name: [does the code declare it, number of files that have it]}. Only a program counts, not a document or a settings file."""
+    """{name: [does the code declare it, number of program files that have it]}. Only a program counts, not a document, a settings file or a comment."""
     out = {}
     finder = Finder([w.encode() for w in wanted])
     patterns = {w.encode(): re.compile(DECLARED.replace(b"%s", w.encode())) for w in wanted}
     for rel in names:
         data = (root / rel).read_bytes()
-        code = judge.kind_of(rel) == "code"
+        code = judge.kind_of(rel) == "code" and not rel.lower().endswith(NO_PROGRAM)
         for w in finder.near(data):
             row = out.setdefault(w.decode(), [False, 0])
-            row[1] += 1
-            at = data.find(w) if code and not row[0] else -1
-            while at >= 0 and not row[0]:  # look near the name only. A pattern over a large file is slow
-                row[0] = bool(patterns[w].search(data[max(0, at - 330):at + len(w) + 2]))
+            row[1] += code
+            at, tries = data.find(w) if code and not row[0] else -1, 0
+            while at >= 0 and not row[0] and tries < 2000:  # look near the name only. A pattern over a large file is slow
+                near, tries = data[max(0, at - 330):at + len(w) + 2], tries + 1
+                for m in patterns[w].finditer(near):
+                    line = near[near.rfind(b"\n", 0, m.start()) + 1:m.end()].decode("latin-1")
+                    whole = at < 330 or b"\n" in near[:m.start()]  # is the start of the line here? If not, it can be in quotes
+                    if m.end() >= len(near) - 2 and whole and not judge.comment(line) and not IN_COMMENT.search(line) and not any(line.count(q) % 2 for q in "\"'`"):
+                        row[0] = True
                 at = data.find(w, at + len(w))
     return out
 
@@ -424,7 +447,18 @@ def remove(root, names):
             folder.rmdir()
 
 
-def make(project, out=None, ref="HEAD", work=None, leave_out=False):
+def chosen(folders):
+    """The paths that a person leaves out, in the form of the names in the project."""
+    out = []
+    for text in folders:
+        path = Path(text.strip())
+        if not text.strip() or path.is_absolute() or ".." in path.parts or not path.parts:
+            raise Incomplete("Write each folder to leave out as a path in the project, such as app/tmp.")
+        out.append(path.as_posix())
+    return out
+
+
+def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
     """Returns a dict with the result. The folder exists only if no secret was found in it at the end."""
     source = Checker(project, work=work)
     work = source.work
@@ -435,6 +469,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
     final = final.parent.resolve() / final.name
     if final.is_relative_to(source.root) or source.root.is_relative_to(final):
         raise Incomplete("The copy must be outside the project.")
+    without = chosen(without)
     if final.exists() or final.is_symlink():
         raise Incomplete("The folder for the copy exists. Move it first, or use --out.")
     if any(final.parent.glob(PREFIX + "*")):
@@ -453,6 +488,13 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
         commit = ""
         listing, skipped = on_disk(source)
         not_copied = [clean(n) for n in source.skipped]
+    not_wanted = 0
+    for folder in without:  # after the check: a value in this folder must go out of the other files too
+        rest = [row for row in listing if (n := row[2] if has_git else row[1]) != folder and not n.startswith(folder + "/")]
+        if len(rest) == len(listing):
+            raise Incomplete("One of the folders to leave out has no file in the project. Look at its name.")
+        not_wanted += len(listing) - len(rest)
+        listing = rest
     names = [clean(row[2] if has_git else row[1]) for row in listing] + not_copied
     source.learn(names)
 
@@ -475,6 +517,8 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
 
     def fresh(checker):
         """The open values that are new. A name in the code is not one of them."""
+        certain = {v for fid, v in checker.value_of.items() if v in stay and checker.found.get(checker.listed.get(fid, fid), {}).get("sure")}
+        stay.difference_update(certain)  # a later check knows more
         new = open_values(checker) - values - stay - narrow
         names, some = program_names(root, checker, new, work)
         stay.update(names)
@@ -630,14 +674,20 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False):
             raise Incomplete("A secret is still in the copy, so the copy was deleted.")
         work.doing("Write the lists for the result")
         os.rename(root, final)
-        named = [f for f in result["findings"] if f["blocks"] and f["kind"] != "risk"]
+        kept = {}  # each value that stays, wherever a check found it: in the history, in a commit message or in a file that is not in the copy
+        if stay | narrow:
+            for part in spread(work, places_some, [p.relative_to(final).as_posix() for p in files_of(final)], final, stay | narrow):
+                for v, place in part.items():
+                    kept[v] = min(kept.get(v, place), place)
+            for fid, v in checker.value_of.items():  # the place that looks like a secret says more than the first one
+                kept.update({v: (file, line) for file, line in checker.lines_of.get(fid, ())[:1] if v in kept and line and (final / file).is_file()})
         decided = sum(1 for f in result["findings"] if f["kind"] == "secret" and f["severity"] == "block" and not f["blocks"])
-        return dict(values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, decided=decided,
+        return dict(values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=decided,
                     dirty=[shown(n) for n in dirty], large=[shown(n) for n in large], not_copied=[shown(n) for n in not_copied],
                     history=[shown(n) for n in history], closed=[shown(n) for n in opaque], closed_stay=not leave_out, not_text=not_text,
                     nested=[] if has_git else [shown(clean(n)) for n in source.nested],
                     blanked={shown(n): c for n, c in blanked.items() if n not in dirty},
-                    names=sorted({(shown(file.removesuffix(" (old version)")), line or 0) for f in named for file, line in checker.lines_of[f["id"]][:1]}),
+                    names=sorted((shown(file), line) for file, line in kept.values()),
                     risks=[(shown(f["places"][0]["file"]), f["message"]) for f in result["findings"] if f["blocks"] and f["kind"] == "risk"])
     finally:
         shutil.rmtree(hidden, ignore_errors=True)

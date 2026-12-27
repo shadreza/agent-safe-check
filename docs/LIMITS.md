@@ -37,7 +37,10 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 9. A known value in a different form, such as octal, base32 or cut over two lines. Text in a PDF file or a picture.
 10. A clean copy of a folder without Git: the old history of a repository inside this folder is not read. This history does not go into the copy. Check each such folder as its own project.
 11. A clean copy keeps a text that only looks like a secret, if the code declares it as the name of a class, function or variable. If a person used a real password as such a name, it stays. The command lists each of these texts.
-12. A password that is also the name of a library, such as `libssh2`, is blanked only in the lines where the tool found it. This needs a declaration in the code, and the name in 20 or more files.
+12. A clean copy does not open an archive with a part larger than 50 MB. With `--leave-out`, it leaves the archive out and names it. Data that somebody hid behind a picture is not found.
+13. A password that is also the name of a library, such as `libssh2`, is blanked only in the lines where the tool found it. This needs a declaration in the code, and the name in 20 or more program files. The command lists it.
+
+14. A different scanner has other rules, so it can stop at a line in the copy that this tool accepted, for example `key_len = ED25519_KEY_LEN + 19`. Look at the line. If it is normal code, accept it in that scanner, or leave the folder out with `--without`.
 
 ## What it does not do
 

@@ -98,23 +98,23 @@ def copy(a, work):
     if team:
         os.environ["AGENT_SAFE_TEAM_KEY"] = team  # the first checker removes it, and the copy needs it
     work.doing("Look at the state of the project")
-    mark = flow.mark(checker)  # before the copy: a change during the work must count as a change
+    mark = flow.mark(checker) if a.ref == "HEAD" else ""  # before the copy: a change during the work must count as a change. A copy of an old commit is never "up to date"
     begin_ = time.monotonic()
-    r = cleancopy.make(a.project, a.out, a.ref, work, a.leave_out)
+    r = cleancopy.make(a.project, a.out, a.ref, work, a.leave_out, a.without)
     seconds = round(time.monotonic() - begin_)
     checker.values = r.pop("values")
     folder = flow.safe_path(checker, r.pop("place"))
     page = None
     if live.is_terminal(sys.stdout):  # thousands of lines push the answer out of a terminal, so all lists go to a page
         name = re.sub(r"[^A-Za-z0-9-]+", "-", checker.safe_name(checker.root.name)).strip("-")[:40] or "project"
-        page = Path.home() / "agent-safe-reports" / f"{name}-copy-{checker.ident('report', checker.root)[:6]}.html"
+        page = Path.home() / "agent-safe-reports" / f"{name}-{checker.ident('report', checker.root)[:6]}-copy.html"  # not the end of a report, because "fix" looks for that
         if page.resolve().is_relative_to(checker.root):
             page = None
         else:
             page.parent.mkdir(mode=0o700, exist_ok=True)
             save(page, report.copy_page(r, checker.safe_name(checker.root.name)))
     if folder:
-        flow.remember(checker, copy=dict(time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, page=flow.safe_path(checker, page) if page else None))
+        flow.remember(checker, copy=dict(time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
     work.finish()
     work.close()
 
@@ -129,6 +129,8 @@ def copy(a, work):
                         ([] if r["closed_stay"] else r["closed"], "archives that the tool cannot read fully, or that have old history"), (r["large"], "files larger than 100 MB. The tool cannot read them"), (r["not_copied"], "folders with packages. Install them again in the copy")):
         if names:
             print(f"  Left out: {len(names)} {what}" + listed(names))
+    if r["without"]:
+        print(f"  Left out: {r['not_wanted']:,} files, because you chose it" + listed(r["without"]))
     if r["skipped"]:
         print(f"  Left out: {r['skipped']} links, submodules, or files of a Git store")
     if r["nested"]:
@@ -193,6 +195,7 @@ def main():
     y.add_argument("--out", help="the new folder. Default: PROJECT-clean beside the project")
     y.add_argument("--ref", default="HEAD", help="the branch or commit to copy. Default: HEAD")
     y.add_argument("--leave-out", action="store_true", help="if a file cannot be cleaned, leave it out of the copy. Without this, there is no copy")
+    y.add_argument("--without", action="append", default=[], metavar="FOLDER", help="leave out a folder or file that the agent does not need, such as app/tmp. You can use it more than one time")
     y.add_argument("--quiet-next", action="store_true", help=argparse.SUPPRESS)  # for the menu
     y.add_argument("--stages", action="store_true", help=argparse.SUPPRESS)  # for the page with the button
     x = sub.add_parser("fix", help="open the last report in the browser, with a button that makes a clean copy")

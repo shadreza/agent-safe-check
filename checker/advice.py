@@ -176,7 +176,7 @@ NAMES = {"hidden-text": "Invisible characters", "agent-orders": "Dangerous order
          "text-address": "Key in an address", "text-setting": "Password or key in a setting", "text-command": "Password in a command",
          "text-random": "Random text that can be a key", "random-list": "A long list of random texts", "text-access-code": "Password in code that checks or encrypts", "weak-password": "Weak password",
          "generic-password": "Password in a setting", "generic-api-key": "Key in a setting", "generic-credential-uri": "Password in an address",
-         "settings-file": "Settings file without secrets", "secret-file": "Secret file", "secret-file-in-history": "Secret file"}
+         "settings-file": "Settings file without secrets", "secret-file": "Secret file", "secret-file-in-history": "Secret file", "archive-not-read": "Archive that was not read fully"}
 
 
 def name_of(rule):
@@ -203,7 +203,7 @@ def group_of(finding):
     if rule in ("hidden-text", "agent-orders"):
         return "orders"
     if kind == "risk":
-        return "structure" if rule in ("link-outside-project", "large-file-not-read", "nested-repository", "git-folder-elsewhere") else "command"
+        return "structure" if rule in ("link-outside-project", "large-file-not-read", "archive-not-read", "nested-repository", "git-folder-elsewhere") else "command"
     file = now[0]["file"]
     if rule.startswith("private-key") or re.search(r"\.(pem|key|p12|pfx|ppk|jks)$", file, re.I):
         return "private-key"

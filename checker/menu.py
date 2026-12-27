@@ -166,6 +166,19 @@ def wait(screen, text, work):
         screen.close()
 
 
+def ask_without(info):
+    """Which folders does the agent not need? Returns the words for the command. Enter: none, or the same as last time."""
+    last = (info["copy"] or {}).get("without") or []
+    print("  Are there folders that the agent does not need? They stay out of the copy. Fewer files are safer and faster.")
+    for name, count in info.get("leftovers") or []:
+        print(f"    {clean(name)}  ({count:,} files)")
+    print("  Write their paths with a comma between them. " + (f"Enter: the same as last time ({clean(', '.join(last))}). A minus sign: none" if last else "Enter: none"))
+    text = input("  Leave out: ").strip()
+    folders = last if not text else [] if text == "-" else [t.strip() for t in text.split(",") if t.strip()]
+    print()
+    return [f"--without={f}" for f in folders]
+
+
 def steps(info):
     """What is true now, and what can a person do? Returns (lines, choices). The first choice is the best next step."""
     check, copy = info["check"], info["copy"]
@@ -199,7 +212,7 @@ def steps(info):
         n = check["nested"]
         lines.append((f"{n:,} folder{'s' if n > 1 else ''} in this project {'have' if n > 1 else 'has'} an own Git history. This check did not read it, and it can have old secrets. Check each one as its own project. The report names them.", "33"))
     if copy:
-        lines += [("", None), (f"Clean copy: {copy['folder']}", "1"), (f"Made {flow.ago(copy['time'])}. " + ("The project or the tool changed after it." if copy["changed"] else "It is up to date."), "33" if copy["changed"] else "32")]
+        lines += [("", None), (f"Clean copy: {copy['folder']}", "1"), (f"Made {flow.ago(copy['time'])}. " + ("The project or the tool changed after it, or it is from a different commit." if copy["changed"] else "The project did not change after it."), "33" if copy["changed"] else "32")]
         if not copy["changed"]:
             if copy.get("page"):
                 lines.append((f"All lists of the copy: {copy['page']}", "2"))
@@ -265,7 +278,7 @@ def project(screen, folder):
             seconds, last = (info["check"] or {}).get("seconds"), (info["copy"] or {}).get("seconds")
             told = ("Your project does not change. The tool works on a new copy" + (f". The last copy needed {live.clock(last)}" if last else f". One check needed {live.clock(seconds)}. A copy needs about 3 to 6 times as long" if seconds else "") + ". Ctrl-C stops it, and leaves nothing.")
             print("\n".join(screen.paint("  " + line, "2") for line in textwrap.wrap(told, screen.width() - 4)) + "\n", flush=True)
-            if start(["clean-copy", folder, "--out", str(flow.free_name(Path(folder))), "--leave-out", "--quiet-next"]) < 0:
+            if start(["clean-copy", folder, "--out", str(flow.free_name(Path(folder))), "--leave-out", "--quiet-next", *ask_without(info)]) < 0:
                 print("  The program was killed. A folder .agent-safe-copy-... can still be beside the project, with secrets in it. Delete it.")
         else:
             start(["fix", folder])

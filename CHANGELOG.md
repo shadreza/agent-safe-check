@@ -1,5 +1,19 @@
 # Changes
 
+## 0.14.0, 2026-12-27
+
+**Do not use a clean copy that version 0.13.0 or 0.13.1 made. Make a new one.** Attack run 13 found 11 holes, 4 of them important. All are repaired, and each one has a test.
+
+- **Repaired, important, also in `report` and `check`:** a `.pem` file with 20 or more public certificates could hide a key in a comment or a title. Now such a line must be normal text, or the real fingerprint of a certificate in the file. Versions 0.13.0 and 0.13.1 have this fault, so make the report again.
+- **Repaired, important, also in `report` and `check`:** a zip file behind another zip file was not read, and nobody heard it. This is an old fault. Such a file is now a finding: "Archive that was not read fully".
+- **Repaired, important:** a found password could stay in a clean copy as a "name", and the command did not list it. Now a text, a comment, or a data file such as JSON is no declaration. The command lists each value that stays, wherever the tool found it.
+- **Repaired, important:** a certain password in many settings files counted as the name of a library. Only program files count now, and the command lists this too.
+- **New: leave out folders that the agent does not need.** `agent-safe clean-copy PROJECT --without app/tmp`. The menu asks for them, and shows folders such as `tmp` and `logs`. A secret in such a folder is still blanked in all other files. Example: the source of a library in a `tmp` folder is not a part of the project, but a different scanner can stop at its code.
+- Repaired: a damaged zip file, a `.lzma` or `.deb` file, an installer script and zlib data with a known value go out of a copy, and are named.
+- Repaired: "Nothing changed after this check" was false after a new Git hook, a lost commit, a new text in `.git`, new packages, or the end of a decision.
+- Repaired: a copy of an old commit was "up to date", and the page of a copy could stop `agent-safe fix`.
+- Repaired: a known value in base64 or hexadecimal form in a UTF-16 file, a password in URL form in a saved path, a user name from a variable in the SSH command, and too much memory for a small zip with a very large part.
+
 ## 0.13.1, 2026-12-27
 
 - **A panel shows the work,** and it is always there: a frame with WORKING, a sign that moves, what the tool does now, a large progress bar, and a graph of the real speed. Before, the screen was empty between two steps, for example after "The judge", while the tool searched the names of all files.

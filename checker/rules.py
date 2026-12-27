@@ -3,7 +3,9 @@
 Each rule yields (rule, severity, message). "block" stops the work until a person
 decides. "note" is information only.
 """
+import base64
 import fnmatch
+import hashlib
 import json
 import re
 
@@ -55,12 +57,33 @@ def is_secret_file(path):
 PUBLIC_BLOCK = re.compile(r"-----BEGIN ((?:RSA |EC )?PUBLIC KEY|CERTIFICATE|X509 CRL|CERTIFICATE REQUEST)-----[A-Za-z0-9+/=\s]{1,20000}-----END \1-----")
 
 
+FINGERPRINT = re.compile(r"(?m)^#+ (?:MD5|SHA1|SHA256) Fingerprint: ([0-9a-fA-F:]{47,95})[ \t\r]*$")
+BUNDLE_HASH = re.compile(r"(?m)^## SHA256: [0-9a-f]{64}[ \t\r]*$")
+AUTHORITY = re.compile(r"[A-Za-z]{0,20}(?:Root|CA)[A-Za-z]{0,20}\d{0,4}")  # RootCA11
+
+
+def only_names(text, rest):
+    """The comments and titles of a bundle have no text that can be a secret. A fingerprint must be the real one of a certificate in the file."""
+    from . import judge  # judge uses other parts of this program, so not at the start
+    real = set()
+    for m in PUBLIC_BLOCK.finditer(text):
+        try:
+            data = base64.b64decode("".join(m.group().split("-----")[2].split()), validate=True)
+        except ValueError:
+            continue
+        real |= {hashlib.new(name, data, usedforsecurity=False).hexdigest() for name in ("md5", "sha1", "sha256")}
+    rest = FINGERPRINT.sub(lambda m: "" if m.group(1).replace(":", "").lower() in real else m.group(), rest)
+    rest = BUNDLE_HASH.sub("", rest, count=1)
+    return not any(judge.random_text(w, 12) or judge.invented(w) and not AUTHORITY.fullmatch(w) for w in re.split(r"[\s,;()\"'=/?&#]+", rest) if w) \
+        and not any(judge.random_text(w, 12) for w in rest.split() if re.fullmatch(r"[A-Za-z0-9+/=_-]+", w))  # a key can have a "/" in it
+
+
 def is_public_key(path, text):
     """True if a .pem or .key file has only public keys or certificates, and nothing else."""
     if not path.lower().endswith((".pem", ".key", ".crt")) or not PUBLIC_BLOCK.search(text):
         return False
     rest, count = PUBLIC_BLOCK.subn("", text)
-    if count >= 20 and "-----" not in rest:  # the list of public authorities that many libraries have, with comments and the name of each one above a line of "="
+    if count >= 20 and "-----" not in rest and only_names(text, rest):  # the list of public authorities that many libraries have, with comments and the name of each one above a line of "="
         rest = re.sub(r"(?m)^#.*$|^[^\n]{1,200}\n={3,}[ \t\r]*$", "", rest)
     return not rest.strip()
 

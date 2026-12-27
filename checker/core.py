@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import advice, integrity, judge, live, readers, rules
+from . import advice, inside, integrity, judge, live, readers, rules
 
 CONFIG = Path(__file__).with_name("scanner.toml").resolve()
 # The checker does not read these folders, except for files that Git tracks.
@@ -475,6 +475,8 @@ class Checker:
                             self.work.tick(1, len(data))
                         else:
                             self.read(name, data, meta, mark)
+                    if b"PK\5\6" in data[-66_000:]:
+                        self.check_zip(name, data, dict(file=clean(name), **meta))
                     if b"\0" in data or rules.starts_like_binary(data):
                         yield f"{name} (old version)", data
         self.scan_items(blobs(), read=False)
@@ -639,6 +641,11 @@ class Checker:
         text = judge.text_of(data)
         return [(1, "(not text)")] if text is None else judge.check_settings(text)
 
+    def check_zip(self, rel, data, place):
+        """The scanner believes the last list of a zip. A part that is not in this list is not read."""
+        if inside.hidden_part(data):
+            self.add(self.ident("zip", rel, data), "risk", "archive-not-read", "block", "This zip file is damaged, or it has a part that is not in its list. The checker did not read all of it.", place)
+
     def check_content(self, rel, data):
         if rules.is_secret_file(rel) and rules.is_settings_file(rel):
             unknown = self.unknown_settings(data)
@@ -655,6 +662,7 @@ class Checker:
         is_text = self.text_file = bool(texts)  # a picture has random bytes that look like invisible characters
         if not is_text:
             self.not_text += 1
+            self.check_zip(rel, data, dict(file=clean(rel)))
             text = data[:65536].decode("utf-8", "replace")
         elif all(t.isascii() for t in texts):
             text = "\n".join(texts)

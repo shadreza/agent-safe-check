@@ -73,7 +73,7 @@ def age(info, path):
             "<b>The project changed after it.</b> The list below can be wrong, so make a new report. The clean copy is still correct, because it reads the project again."
             if check["changed"] else "The project did not change after it, so you do not need a new report.")
     if copy:
-        out += f"<br>You made a clean copy {flow.ago(copy['time'])}: <code>{html.escape(copy['folder'])}</code>. " + ("The project changed after it." if copy["changed"] else "It is still up to date.")
+        out += f"<br>You made a clean copy {flow.ago(copy['time'])}: <code>{html.escape(copy['folder'])}</code>. " + ("The project changed after it." if copy["changed"] else "The project did not change after it.")
     return f"<p>{out}</p>" if out else ""
 
 

@@ -198,6 +198,7 @@ def copy_page(r, name):
              ("Blanked in the files of the project", "The code can need a change here.", counted(ours_packages[0])),
              ("Blanked in packages", "This is the code of other people. If a package does not work, install it again in the copy.", counted(ours_packages[1])),
              ("Left out: secret files", "", code(r["left_out"])), ("Left out: files that cannot be cleaned", "", code(r["dirty"])),
+             ("Left out, because you chose it", f"{r.get('not_wanted', 0):,} files.", code(r.get("without", []))),
              ("Left out: old history of Git or a similar tool", "", code(r["history"])),
              ("In the copy, but the tool cannot read them fully" if r["closed_stay"] else "Left out: archives that the tool cannot read fully", "", code(r["closed"])),
              ("Left out: files larger than 100 MB", "", code(r["large"])), ("Left out: folders with packages", "Install them again in the copy.", code(r["not_copied"])),
