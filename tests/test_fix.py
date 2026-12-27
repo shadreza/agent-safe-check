@@ -23,6 +23,9 @@ from tests.test_checker import ROOT
 from tests.test_judge import human, key
 
 
+from tests.test_checker import plain_marks  # noqa: E402
+
+
 class Fix(test_checker.Case):
     def setUp(self):
         super().setUp()
@@ -77,9 +80,10 @@ class Fix(test_checker.Case):
         before = self.content(self.repo)
         run = self.copy()
         self.assertIn("node_modules", run.stdout)
-        self.assertEqual((self.out / "app/a.py").read_text(), "token = 'REDACTED'\n")
+        self.assertEqual(plain_marks((self.out / "app/a.py").read_text()), "token = 'REDACTED'\n")
         self.assertTrue(os.access(self.out / "run.sh", os.X_OK))
-        for name in (".env", "node_modules", "link"):
+        self.assertRegex((self.out / ".env").read_text(), r"^API_KEY=REDACTED_\w{10}\n$")
+        for name in ("node_modules", "link"):
             self.assertFalse(os.path.lexists(self.out / name), name)
         for v in self.values:
             self.assertNotIn(v.encode(), self.content())
@@ -132,8 +136,8 @@ class Fix(test_checker.Case):
         self.assertFalse(self.out.exists())
         run = self.copy("--leave-out")
         self.assertIn("Left out: 2 files that cannot be cleaned", run.stdout)
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [".git", "README.md", "a.py"])  # also no empty folder with the secret name
-        self.assertEqual((self.out / "a.py").read_text(), "token = 'REDACTED'\n")
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [".git", "AGENT-SAFE.md", "README.md", "a.py"])  # also no empty folder with the secret name
+        self.assertEqual(plain_marks((self.out / "a.py").read_text()), "token = 'REDACTED'\n")
 
     def test_leave_out_does_not_accept_a_secret(self):
         """If the tool can neither blank nor remove a secret, there is no copy."""
@@ -223,7 +227,7 @@ class Fix(test_checker.Case):
         text = self.wait(cookie)
         self.assertIn("The clean copy is ready", text)
         self.assertIn("Issues and resolutions", text)
-        self.assertEqual((self.repo.with_name("repo-clean-2") / "a.py").read_text(), "token = 'REDACTED'\n")
+        self.assertEqual(plain_marks((self.repo.with_name("repo-clean-2") / "a.py").read_text()), "token = 'REDACTED'\n")
         self.assertEqual(list(self.repo.with_name("repo-clean").iterdir()), [])
         run.send_signal(signal.SIGINT)
         self.assertEqual(run.wait(30), 0)
@@ -325,7 +329,7 @@ class Fix(test_checker.Case):
             change(d)
             run = self.tool("clean-copy", str(d), "--out", str(o))
             self.assertEqual(run.returncode, code, (kind, run.stdout + run.stderr))
-            left = [p for p in (o.rglob("*") if o.exists() else []) if p.is_file() and ".git" not in p.relative_to(o).parts]
+            left = [p for p in (o.rglob("*") if o.exists() else []) if p.is_file() and ".git" not in p.relative_to(o).parts and p.name != "AGENT-SAFE.md"]
             self.assertFalse([p for p in left if p.name != "x.py" and (cleancopy.inside.is_store(p.relative_to(o).as_posix(), p.read_bytes()))], kind)
             return run.stdout, left
         copy("bare", lambda d: shutil.copytree(git, d, dirs_exist_ok=True), 2)
@@ -380,7 +384,7 @@ class Fix(test_checker.Case):
         (self.repo / "closed.7z").write_bytes(b"7z\xbc\xaf\x27\x1c" + os.urandom(50))
         self.copy(code=2)
         run = self.copy("--leave-out")
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [".git", "README.md", "conf.py", "good.docx"])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [".git", "AGENT-SAFE.md", "README.md", "conf.py", "good.docx"])
         for name in ("closed.7z", *(f"b{n}.dat" for n in range(len(kinds)))):
             self.assertIn(name, run.stdout)
 
@@ -393,7 +397,7 @@ class Fix(test_checker.Case):
         self.commit("x")
         self.copy(code=2)
         run = self.copy("--leave-out")
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [".git", "README.md"])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [".git", "AGENT-SAFE.md", "README.md"])
         self.assertIn("b.zip", run.stdout)
 
     # -- the quick way must find the same --
@@ -412,7 +416,7 @@ class Fix(test_checker.Case):
             return run(checker, point, base)
         with mock.patch.dict(os.environ, self.env), mock.patch.object(core.Checker, "run", blind):
             cleancopy.make(self.repo, self.out)
-        self.assertEqual((self.out / "a.py").read_text(), "token = 'REDACTED'\n")
+        self.assertEqual(plain_marks((self.out / "a.py").read_text()), "token = 'REDACTED'\n")
         self.assertNotIn(value.encode(), self.content())
 
     def test_each_file_is_read_by_the_last_check(self):
@@ -455,7 +459,7 @@ class Fix(test_checker.Case):
         work.readers = readers.start()
         self.addCleanup(work.close)
         self.assertIsNotNone(work.readers)
-        checker = mock.Mock(value_of={}, found={})
+        checker = mock.Mock(value_of={}, found={}, key=b"k" * 32)
         self.assertEqual(cleancopy.left(self.repo, set(values)), cleancopy.left(other, set(values), work))
         one, many = cleancopy.blank(self.repo, checker, set(values)), cleancopy.blank(other, checker, set(values), work=work)
         self.assertEqual((len(one), one), (60, many))
@@ -579,7 +583,7 @@ class Fix(test_checker.Case):
             self.write(f"dump-{f}.txt", "1\n")
         self.no_git()
         self.copy("--leave-out")
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [".git", "README.md", "conf.py"])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [".git", "AGENT-SAFE.md", "README.md", "conf.py"])
 
     def test_large_file_is_fast(self):  # H12
         text = secrets.token_hex(5_000_000)

@@ -10,6 +10,9 @@ from tests import test_checker
 from tests.test_judge import human, key
 
 
+from tests.test_checker import plain_marks  # noqa: E402
+
+
 class Copy(test_checker.Case):
     def setUp(self):
         super().setUp()
@@ -43,8 +46,9 @@ class Copy(test_checker.Case):
         self.make()
         for v in values:
             self.assertNotIn(v.encode(), self.content())
-        self.assertEqual((self.out / "app.py").read_text(), 'import os\napi_key = "REDACTED"\nNAME = "shop"\n')
-        self.assertFalse((self.out / ".env").exists() or (self.out / "not-in-git.txt").exists())
+        self.assertEqual(plain_marks((self.out / "app.py").read_text()), 'import os\napi_key = "REDACTED"\nNAME = "shop"\n')
+        self.assertRegex((self.out / ".env").read_text(), r"^API_KEY=REDACTED_\w{10}\n$")
+        self.assertFalse((self.out / "not-in-git.txt").exists())
         self.assertTrue((self.out / ".env.dev").exists())
         count = subprocess.run(["git", "rev-list", "--all", "--count"], cwd=self.out, capture_output=True, text=True).stdout
         self.assertEqual(count.strip(), "1")
@@ -73,7 +77,7 @@ class Copy(test_checker.Case):
         (self.repo / "a.txt").write_bytes(f"token = '{value}'\n".encode("utf-16"))
         self.commit("x")
         self.make()
-        self.assertEqual((self.out / "a.txt").read_text("utf-16"), "token = 'REDACTED'\n")
+        self.assertEqual(plain_marks((self.out / "a.txt").read_text("utf-16")), "token = 'REDACTED'\n")
         subprocess.run(["rm", "-r", str(self.out)], check=True)
         (self.repo / "a.txt").unlink()
         self.write(f"{value}.txt", "x\n")
@@ -179,7 +183,7 @@ class Copy(test_checker.Case):
             self.write("a.yml", f"db:\n  password: {a}{sign}{b}\n  host: db1\n")
             self.commit("x")
             self.make()
-            self.assertEqual((self.out / "a.yml").read_text(), "db:\n  password: REDACTED\n  host: db1\n", sign)
+            self.assertEqual(plain_marks((self.out / "a.yml").read_text()), "db:\n  password: REDACTED\n  host: db1\n", sign)
             subprocess.run(["rm", "-r", str(self.out)], check=True)
 
     def test_names_are_hidden(self):  # H4

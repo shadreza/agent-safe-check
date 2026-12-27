@@ -1,5 +1,15 @@
 # Changes
 
+## 0.15.0, 2026-12-27
+
+- **The work of an agent can come back to the project:** `agent-safe bring-back PROJECT`. A line that the agent did not change comes from the project, with its real value. So no secret is saved, and the agent never has one. It first shows a list and writes nothing. `--show` shows each change, and `--apply` writes the good files. The old files go to a folder beside the project.
+- A file that can start a program, a deleted file, and a new line with a mark need a person, and `--all`. The tool never puts a real value in a line that the agent wrote.
+- **Each value has its own mark,** such as `REDACTED_TACEDRATEC`, not only `REDACTED`. The same value has the same mark in all files, and in the next copy. So the agent sees which places use the same key. Without the key of your computer, nobody can test a guess against a mark.
+- **A settings file such as `.env` stays in the copy** with all its names. Each value that is not public is a mark. Before, the full file was left out.
+- **`AGENT-SAFE.md` in the copy** tells the agent the rules, what each mark is, where it is used, and which files are missing.
+- **The screen shows the whole work:** the progress of all parts, the time until now, the time that is left, the plan with the time of each part, and what comes next. The times come from the last run, so they say "about". The first run shows no time that is left.
+- The result of a copy says what to do now, and the menu has "Bring the work back".
+
 ## 0.14.0, 2026-12-27
 
 **Do not use a clean copy that version 0.13.0 or 0.13.1 made. Make a new one.** Attack run 13 found 11 holes, 4 of them important. All are repaired, and each one has a test.

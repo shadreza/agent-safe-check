@@ -4,6 +4,7 @@ import gzip
 import io
 import json
 import os
+import re
 import secrets
 import shutil
 import string
@@ -34,6 +35,11 @@ def tool_copy(folder, scanner):
     code = "from checker import integrity as i; import sys; h = i.sha256(sys.argv[1]); i.PINS.write_text(i.PINS.read_text().replace(i.pinned(), h))"
     subprocess.run([sys.executable, "-B", "-c", code, str(scanner)], cwd=folder, check=True)
     return folder / "agent-safe"
+
+
+def plain_marks(text):
+    """Each mark of a clean copy as REDACTED."""
+    return re.sub(r"REDACTED_[REDACT]{10}", "REDACTED", text)
 
 
 class Case(unittest.TestCase):

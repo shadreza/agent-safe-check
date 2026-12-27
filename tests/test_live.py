@@ -221,7 +221,7 @@ except PermissionError: print("closed")"""
         code, out = self.terminal("clean-copy", str(self.repo), "--out", str(Path(self.tmp.name) / "copy"))
         self.assertEqual(code, 0, out)
         self.assertNotIn(value, out)
-        for title in ("1. Check the project", "2. Write the copy", "3. Blank each secret", "4. Check the finished copy", "Blank the secrets", "WORKING", "FINISHED"):
+        for title in ("1. Check the project", "2. Write the copy", "3. Blank the secrets", "4. Check the finished copy", "WORKING", "FINISHED"):
             self.assertIn(title, out)
 
     def test_slow_parts_of_a_copy_have_a_name(self):
@@ -388,6 +388,53 @@ class View(unittest.TestCase):
                     self.assertLess(len(lines), 21)
                     self.assertTrue(nice or "".join(lines).isascii())
 
+    def test_whole_work(self):
+        """The progress of all parts comes from the last run. It never goes back, and never says 100% before the end."""
+        s = self.screen("100")
+        s.past, s.part = [100, 10, 50, 40], 1
+        now = time.monotonic()
+        s.part_start = {1: now - 50}
+        self.assertAlmostEqual(s.overall(s.tasks())[0], 0.25, 1)
+        self.assertAlmostEqual(s.overall(s.tasks())[1], 150, -1)
+        s.part_start = {1: now - 5000}  # it needs much longer than the last time
+        self.assertLess(s.overall(s.tasks())[0], 0.5)
+        high = s.highest
+        s.part_start = {1: now - 1}
+        self.assertEqual(s.overall(s.tasks())[0], high)
+        s.part, s.part_start = 4, {1: now - 99, 2: now - 9, 3: now - 5, 4: now - 9999}
+        self.assertLess(s.overall(s.tasks())[0], 1)
+        text = "\n".join(s.region())
+        self.assertIn("the last time needed 3:20", text)
+        s.past = []  # the first run: no time is known, so the screen gives none
+        self.assertNotIn("left ", "\n".join(s.region()).replace("left here", ""))
+        s.ended = time.monotonic()
+        self.assertEqual({t[1] for t in s.tasks()}, {"done"})
+
+    def test_plan_of_a_check(self):
+        s = self.screen("100")
+        s.plan, s.after = ["files", "names", "judge"], "read the answer"
+        s.step("files", 4, "files")
+        s.end()
+        s.step("names", 10, "names")
+        s.tick(5)
+        text = "\n".join(s.region())
+        self.assertRegex(text, r"✓ 1  The files now")
+        self.assertRegex(text, r"[●○] 2  Names and Git settings")
+        self.assertRegex(text, r"○ 3  The judge")
+        self.assertIn("5 of 10 names", text)
+        self.assertIn("next  read the answer", text)
+
+    def test_panel_is_lower_than_the_terminal(self):
+        for high in (10, 14, 24, 60):
+            for plan in (list(live.STEPS)[:8], []):
+                with mock.patch.dict(os.environ, {"LINES": str(high)}):
+                    s = self.screen("80")
+                    s.plan, s.part, s.after = plan, 0 if plan else 3, "x"
+                    s.step(plan[4] if plan else "copy-search", 10, "files")
+                    s.tick(3)
+                    s.speeds, s.moved = [1, 2, 3], s.moved - 99
+                    self.assertLess(len(s.region()), max(high, 13), (high, plan))
+
     def test_graph_shows_real_speed(self):
         s = self.screen("100")
         s.step("files", 100, "files")
@@ -412,9 +459,10 @@ class View(unittest.TestCase):
     def test_way_of_a_copy(self):
         s = self.screen("100")
         s.stage("3. Round 1: check 5 files")
-        self.assertIn("✓ Check ━━━ ✓ Write ━━━ ● Blank ━━━ ○ Last check", "\n".join(s.region()))
+        self.assertIn("✓ 1  Check the project", "\n".join(s.region()))
+        self.assertRegex("\n".join(s.region()), r"[●○] 3  Blank the secrets(?s:.*)○ 4  Check the finished copy")
         s.stage("Other")
-        self.assertNotIn("Last check", "\n".join(s.region()))
+        self.assertNotIn("Check the finished copy", "\n".join(s.region()))
 
     def test_lines_fit_in_the_terminal(self):
         for columns in ("40", "80", "200"):

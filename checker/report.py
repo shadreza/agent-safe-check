@@ -211,8 +211,8 @@ def copy_page(r, name):
 
 
 FIX_START, FIX_END = "<section class=fixnow>", "</section>"
-FIX_TEXT = ("<h3>Work with an AI agent today</h3><p>Make a clean copy beside the project. Each secret that the tool found is replaced with <code>REDACTED</code>. "
-            "Secret files, and files that cannot be cleaned, are left out. The copy is a new Git repository without the old history. Your project does not change.</p>"
+FIX_TEXT = ("<h3>Work with an AI agent today</h3><p>Make a clean copy beside the project. Each secret that the tool found is replaced with a mark, such as <code>REDACTED_TACEDRATEC</code>. "
+            "Key files, and files that cannot be cleaned, are left out. The copy is a new Git repository without the old history. Your project does not change.</p>"
             "<p><b>The old keys still work.</b> You must also cancel them.</p>")
 
 

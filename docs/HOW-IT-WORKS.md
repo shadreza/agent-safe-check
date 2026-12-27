@@ -62,6 +62,7 @@ A `.env` file with public values only does not block. The tool reads each line, 
 | `checker/rules.py` | Secret file names, dangerous files, hidden orders |
 | `checker/scanner.toml` | Our settings for the scanner |
 | `checker/cleancopy.py` | The clean copy |
+| `checker/bringback.py` | The way back from a clean copy to the project |
 | `checker/flow.py` | Remembers the last check and copy, and sees if the project changed |
 | `checker/inside.py` | Looks into archives, and knows the stores of version control tools |
 | `checker/fixpage.py` | The page with the Fix button: a small server on this computer only |
@@ -98,6 +99,23 @@ A text that only looks like a secret stays if it is made of words and the code d
 A certain secret never stays because of its name.
 
 Before version 0.12.1, step 3 read all files in each round. A file is left out only if its name and its bytes (SHA-256) are the same as in a check that found nothing in it.
+
+## What the agent gets, and how its work comes back
+
+| In your project | In the copy |
+|---|---|
+| A found secret in a file | A mark, such as `REDACTED_TACEDRATEC`. The same value has the same mark everywhere |
+| `.env` and similar files | All names stay. Each value that is not public is a mark |
+| Key files, such as `.pem` and `.p12` | Not there. `AGENT-SAFE.md` names them |
+| Old Git history | Not there |
+
+The mark comes from the value and a random key on your computer (HMAC-SHA-256). The copy keeps the number of lines of each file. This makes the way back possible without a saved secret:
+
+1. A line that the agent did not change comes from your project, with the real value.
+2. A line that the agent wrote comes from the copy. A mark in it stays a mark, because the agent could write a line that sends the value away. You put the value there.
+3. If a file of the project changed after the copy, the tool does not write it. A new key in a marked line is no problem: it stays.
+
+**The agent cannot run a program that needs a real key.** Give the program false or development values, outside the project of the agent.
 
 ## IDs and decisions
 

@@ -218,6 +218,9 @@ def steps(info):
                 lines.append((f"All lists of the copy: {copy['page']}", "2"))
             lines.append(("Next: start the agent in this folder, in a sandbox. " + ("But first a person must read the files and names that the copy listed." if copy.get("risks") else ""), "1"))
             choices = [("Make a new copy", new[1], "copy") if c is new else c for c in sorted(choices, key=lambda c: c is new)]
+    if copy and copy.get("base"):
+        lines.append(("When the agent is ready: bring its work back. The real values stay in their lines.", "2"))
+        choices = [*choices, ("Bring the work back", "Look at what the agent did, then write it in the project", "back")]
     if check and check["answer"] in ("no", "unknown") and check["sure"]:
         lines.append(("The keys in the report still work. Cancel them at the provider. A copy does not do this.", "1;31"))
     if info["leftover"]:
@@ -241,16 +244,16 @@ def card(screen, info, lines):
 
 
 def way(screen, info):
-    """The three parts of the way: check, clean copy, agent. As (text, color) parts."""
+    """The four parts of the way: check, clean copy, agent, bring back. As (text, color) parts."""
     check, copy = info["check"], info["copy"]
-    done = [bool(check and not check["changed"]), bool(copy and not copy["changed"]), False]
+    done = [bool(check and not check["changed"]), bool(copy and not copy["changed"]), False, False]
     here = 2 if done[1] else 1 if done[0] else 0
     if done[0] and check["answer"] == "yes" and not done[1]:
         here = 2
     yes, now, later, line = "✓●○━" if screen.nice else "x*o-"
     parts = []
-    for i, name in enumerate(("Check", "Clean copy", "Agent")):
-        parts += [(f" {line * 4} ", "32" if done[i - 1] else "2")] if i else []
+    for i, name in enumerate(("Check", "Clean copy", "Agent", "Bring back")):
+        parts += [(f" {line * 3} ", "32" if done[i - 1] else "2")] if i else []
         parts.append((f"{yes if done[i] else now if i == here else later} {name}", "32" if done[i] else "1;36" if i == here else "2"))
     return parts
 
@@ -274,6 +277,13 @@ def project(screen, folder):
             print(screen.paint("  You came by SSH, without tmux or screen. If the connection breaks, the work stops.\n", "33"))
         if choice == "report":
             start(["report", folder, "--quiet-next"])
+        elif choice == "back":
+            if start(["bring-back", folder]) in (0, 1):
+                print("\n  1  See each change    2  Write the good files in the project    Enter: do nothing")
+                answer = input("  Number: ").strip()
+                if answer in ("1", "2"):
+                    print()
+                    start(["bring-back", folder, "--show" if answer == "1" else "--apply"])
         elif choice == "copy":
             seconds, last = (info["check"] or {}).get("seconds"), (info["copy"] or {}).get("seconds")
             told = ("Your project does not change. The tool works on a new copy" + (f". The last copy needed {live.clock(last)}" if last else f". One check needed {live.clock(seconds)}. A copy needs about 3 to 6 times as long" if seconds else "") + ". Ctrl-C stops it, and leaves nothing.")

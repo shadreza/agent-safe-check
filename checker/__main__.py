@@ -9,8 +9,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import cleancopy, doctor, fixpage, flow, integrity, live, menu, readers, report
-from .core import HOOK, Checker, Incomplete
+from . import bringback, cleancopy, doctor, fixpage, flow, integrity, live, menu, readers, report
+from .core import HOOK, Checker, Incomplete, clean
 
 EXIT = {"clean": 0, "blocked": 1, "incomplete": 2}
 
@@ -22,6 +22,7 @@ HELP = """which command do I need?
   You want the report with a Fix button        agent-safe fix PROJECT
   You cannot repair everything today           agent-safe clean-copy PROJECT
   A finding is wrong, or its key is cancelled  agent-safe decide PROJECT ID ...
+  An agent worked in a clean copy              agent-safe bring-back PROJECT
   Stop new secrets before each commit          agent-safe install-hook PROJECT
   Something does not work                      agent-safe doctor
 
@@ -48,7 +49,13 @@ def begin(a, big=True, logo=True):
     many = readers.start() if big else None  # before the screen starts its thread
     screen = live.Screen()
     screen.readers = many
-    screen.name = {"clean-copy": "MAKE A CLEAN COPY", "report": "CHECK THE PROJECT"}.get(a.cmd, "agent-safe")
+    screen.after = {"clean-copy": "look at the list of names, then start the agent in the copy", "report": "read the answer, then make a clean copy for the agent",
+                    "bring-back": "look at the list, then write the good files in the project"}.get(a.cmd, "")
+    try:
+        screen.past = flow.times(Checker(a.project), a.cmd == "clean-copy")
+    except Incomplete:
+        pass  # the check says what is wrong
+    screen.name = {"bring-back": "BRING THE WORK BACK", "clean-copy": "MAKE A CLEAN COPY", "report": "CHECK THE PROJECT"}.get(a.cmd, "agent-safe")
     changed = integrity.changed_files()
     facts = [(True, "Reads only", "It does not change your project, and it starts no program of it"),
              (True, "Network off", "The system closed it for this program and the scanner") if off else
@@ -114,7 +121,10 @@ def copy(a, work):
             page.parent.mkdir(mode=0o700, exist_ok=True)
             save(page, report.copy_page(r, checker.safe_name(checker.root.name)))
     if folder:
-        flow.remember(checker, copy=dict(time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
+        copies = flow.load(checker).get("copies")
+        copies = {**(copies if isinstance(copies, dict) else {}), folder: dict(base=r["base"], guide=r["guide"])}
+        parts = [round(t[2], 1) for t in work.tasks()] if isinstance(work, live.Screen) else None
+        flow.remember(checker, copies=dict(list(copies.items())[-20:]), copy=dict(parts=parts, base=r["base"], time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
     work.finish()
     work.close()
 
@@ -125,6 +135,9 @@ def copy(a, work):
         return "".join(f"\n    {n}" for n in some) + (f"\n    and {len(lines) - len(some):,} more, on the page" if len(some) < len(lines) else "")
     print(f"Clean copy of {r['commit'] or 'the files on the disk'}: {r['folder']}")
     print(f"  Left out: {len(r['left_out'])} secret files" + listed(r["left_out"]))
+    if r["settings"]:
+        print(f"  Settings files with all names, and a mark for each value: {len(r['settings'])}" + listed(r["settings"]))
+    print(f"  The agent must read {r['guide']} first. It says what each mark is")
     for names, what in ((r["dirty"], "files that cannot be cleaned"), (r["history"], "files with the old history of Git or a similar tool. The tool did not read it"),
                         ([] if r["closed_stay"] else r["closed"], "archives that the tool cannot read fully, or that have old history"), (r["large"], "files larger than 100 MB. The tool cannot read them"), (r["not_copied"], "folders with packages. Install them again in the copy")):
         if names:
@@ -151,7 +164,9 @@ def copy(a, work):
         code = "32" if ready else "33"
         numbers = [(sum(r["blanked"].values()), "values blanked", "36"), (len(r["left_out"]) + len(r["dirty"]) + len(r["large"]), "files left out", "36"),
                    (len(r["names"]), "names to look at", "33" if r["names"] else "32"), (len(r["risks"]), "files to read first", "33" if r["risks"] else "32")]
-        end = "\n".join(work.panel([[], *([(f"{n:>8,}", "1;" + c), (f"  {text}", None)] for n, text, c in numbers), [], [("The old keys still work. Cancel them at the provider.", "1;31")], []],
+        end = "\n".join(work.panel([[], *([(f"{n:>8,}", "1;" + c), (f"  {text}", None)] for n, text, c in numbers), [], [("What now", "1")], *([(f"  {n}  ", "36"), (text, None)] for n, text in enumerate((
+                                       "Look at the names and files in the list", "Start the agent in this folder, in a sandbox. It reads " + r["guide"], "Bring its work back: agent-safe bring-back PROJECT",
+                                       "Cancel the old keys at the provider. They still work"), 1)), []],
                                    "CLEAN COPY", ("READY" if ready else "NOT YET: A PERSON MUST LOOK"), code))
     else:
         end = ""
@@ -172,6 +187,52 @@ def copy(a, work):
     print("\n" + end if end else "", end="\n" if end else "")
     print("\nThe checker found no open issue in the copy. Use it in the agent room, because no checker finds each secret.")
     return 0
+
+
+def back(a, work):
+    """Show what the agent did in a clean copy. With --apply, write it in the project."""
+    checker = Checker(a.project, work=work)
+    data = flow.load(checker)
+    folder = str(Path(a.copy).resolve()) if a.copy else (data.get("copy") or {}).get("folder")
+    known = (data.get("copies") or {}).get(folder)
+    if not known or not Path(folder).is_dir():
+        raise Incomplete("There is no clean copy of this project that can come back. Version 0.15.0 or later must make it.")
+    items = bringback.plan(checker.root, folder, known["base"], known["guide"], work)
+    good = [i for i in items if bringback.simple(i)]
+    rest = [i for i in items if not i["problem"] and i not in good]
+    bad = [i for i in items if i["problem"]]
+    chosen = good + rest if a.all else good
+    git = Checker(folder)
+    work.finish()
+    work.close()
+    print(f"The work in {clean(folder)}: {len(items)} files")
+    if a.show:
+        for i in items:
+            if not i["problem"]:
+                print(f"\n=== {clean(i['name'])}")
+                print("\n".join(bringback.difference(folder, known["base"], i, git)))
+        print()
+    word = {"changed": "changed", "new": "new    ", "deleted": "deleted"}
+    if good:
+        print(f"  Good to go back: {len(good)}" + "".join(f"\n    {word[i['what']]}  {clean(i['name'])}" for i in good))
+    if rest:
+        print(f"  A person must look first: {len(rest)}")
+        for i in rest:
+            why = [w for w in ("it can start a program" if i["risky"] else "", "it deletes a file" if i["what"] == "deleted" else "",
+                               f"put the real value in line {', '.join(map(str, i['lines'][:5]))}{' and more' if len(i['lines']) > 5 else ''}" if i["lines"] else "") if w]
+            print(f"    {word[i['what']]}  {clean(i['name'])}: {'; '.join(why)}")
+    if bad:
+        print(f"  Cannot go back: {len(bad)}" + "".join(f"\n    {word[i['what']]}  {clean(i['name'])}: {i['problem']}" for i in bad))
+    if not a.apply:
+        print("\nNothing was written. " + ("See each change: --show. Write the good files in the project: --apply. Also the ones that a person looked at: --apply --all" if items else "The agent changed nothing."))
+    elif chosen:
+        keep = bringback.apply(checker.root, chosen)
+        print(f"\nWritten in the project: {len(chosen)} files. Lines that the agent did not change have their real values.")
+        if keep:
+            print(f"The old files are in {checker.safe_name(str(keep))}. They can have secrets. Delete this folder when all is good.")
+    else:
+        print("\nNothing was written, because no file can go back without a person.")
+    return 1 if bad or (rest and not (a.all and a.apply)) or any(i["lines"] for i in chosen if a.apply) else 0
 
 
 def main():
@@ -207,6 +268,12 @@ def main():
     o.add_argument("project")
     z = sub.add_parser("state")  # for the menu and the page. No help text, so it is not in the list
     z.add_argument("project")
+    b = sub.add_parser("bring-back", help="bring the work of an agent from a clean copy back to the project. The real values stay in their lines")
+    b.add_argument("project")
+    b.add_argument("--copy", help="the clean copy. Default: the last one")
+    b.add_argument("--show", action="store_true", help="show each change")
+    b.add_argument("--apply", action="store_true", help="write the good files in the project. The old ones go to a folder beside it")
+    b.add_argument("--all", action="store_true", help="with --apply: also the files that a person must look at first")
     s = sub.add_parser("snapshot", help="record the run-later files before an agent starts")
     s.add_argument("project")
     d = sub.add_parser("decide", help="record a person's decision about one finding")
@@ -221,7 +288,7 @@ def main():
     h.add_argument("project")
     sub.add_parser("doctor", help="examine the setup")
     ap.add_argument("--version", action="version", version=f"agent-safe {doctor.VERSION}")
-    for command in (c, r, y):
+    for command in (c, r, y, b):
         command.add_argument("--plain", action="store_true", help="no live view and no colors")
     a = ap.parse_args()
     if not a.cmd:
@@ -243,10 +310,12 @@ def main():
             integrity.lock_network()
             print(json.dumps(flow.state(Checker(a.project))))
             return 0
-        if a.cmd in ("clean-copy", "check", "report"):
-            work = begin(a, big=a.cmd != "check" or a.at in ("join", "night"), logo=not getattr(a, "quiet_next", False))  # the menu showed the logo before
+        if a.cmd in ("clean-copy", "check", "report", "bring-back"):
+            work = begin(a, big=a.cmd != "bring-back" and (a.cmd != "check" or a.at in ("join", "night")), logo=not getattr(a, "quiet_next", False))  # the menu showed the logo before
         if a.cmd == "clean-copy":
             return copy(a, work)
+        if a.cmd == "bring-back":
+            return back(a, work)
         checker = Checker(a.project, getattr(a, "name", None), work=work)
         if a.cmd == "fix":
             return fixpage.main(checker, a.page, not a.no_browser, a.port)
@@ -287,7 +356,7 @@ def main():
                     save(table, report.sheet(data, old))
                 c = data["counts"]
                 flow.remember(checker, check=dict(time=int(time.time()), answer=data["answer"], sure=c["sure"], possible=c["possible"], page=flow.safe_path(checker, out), mark=mark,
-                                                  seconds=round(sum(w["seconds"] for w in data["work"])), nested=len(checker.nested), problems=len(data["problems"]), groups=[[g["title"], len(g["findings"])] for g in data["groups"]]))
+                                                  seconds=round(sum(w["seconds"] for w in data["work"])), nested=len(checker.nested), steps={s["key"]: round(s["seconds"], 1) for s in work.done}, problems=len(data["problems"]), groups=[[g["title"], len(g["findings"])] for g in data["groups"]]))
                 if isinstance(work, live.Screen) and live.is_terminal(sys.stdout):
                     told = [f"{c['sure']} certain, {c['possible']} possible. {c['decided']} decided by a person, {c['notes']} notes."]
                     told += [f"{len(g['findings']):>5}  {g['title']}" for g in data["groups"]]

@@ -13,6 +13,9 @@ from tests.test_judge import human
 NAME = "GoogleCloudTanukiV1beta1DocumentPageToken"
 
 
+from tests.test_checker import plain_marks  # noqa: E402
+
+
 class Names(test_checker.Case):
     no_git, copy, content = test_fix.Fix.no_git, test_fix.Fix.copy, test_fix.Fix.content
 
@@ -79,7 +82,7 @@ class Names(test_checker.Case):
         self.write("libtanuki2-1.0/tests/auth.c", 'static const char *PASSWORD = "libtanuki2";\nint x;\n')
         self.no_git()
         self.copy("--leave-out", code=1)  # it is listed
-        self.assertEqual((self.out / "libtanuki2-1.0/tests/auth.c").read_text(), 'static const char *PASSWORD = "REDACTED";\nint x;\n')
+        self.assertEqual(plain_marks((self.out / "libtanuki2-1.0/tests/auth.c").read_text()), 'static const char *PASSWORD = "REDACTED";\nint x;\n')
         self.assertIn("libtanuki2()", (self.out / "libtanuki2-1.0/src/f3.c").read_text())
         shutil.rmtree(self.out)
         for n in range(3, 25):  # in a few files only, it is not the name of a library

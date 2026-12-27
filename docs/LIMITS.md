@@ -42,6 +42,9 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 
 14. A different scanner has other rules, so it can stop at a line in the copy that this tool accepted, for example `key_len = ED25519_KEY_LEN + 19`. Look at the line. If it is normal code, accept it in that scanner, or leave the folder out with `--without`.
 
+15. `bring-back` does not say if the work of the agent is good or safe. A bad agent can write normal code that uses a real value in your project, for example code that reads a setting and sends it. Read each change before you start the program.
+16. `bring-back` compares files with up to 60,000 lines.
+
 ## What it does not do
 
 1. **It does not test if a key works.** A test sends the key out. The owner tests or cancels it at the provider.

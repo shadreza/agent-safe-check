@@ -277,6 +277,8 @@ class Checker:
             value, match, rule = h.get("Secret") or h.get("Match") or "", h.get("Match") or "", h.get("RuleID") or ""
             if rule == "generic-api-key" and place["file"].endswith(".sum") and GO_CHECKSUM.search(match):
                 continue  # a checksum in go.sum, not a secret
+            if judge.MARK.fullmatch(value.strip("\"'`;, ")):
+                continue  # the place of a value in a clean copy
             level = judge.check_hit(rule, match, value, place["file"])
             if level is None:
                 self.quiet.add(value)

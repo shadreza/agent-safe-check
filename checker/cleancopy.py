@@ -6,7 +6,8 @@ The full checker decides if the copy is clean.
 2. Take the committed files of one version. Links, submodules and files that Git does not track stay out.
    A project without Git has no version, so take its files as they are now. Folders such as node_modules stay out.
 3. Leave out the secret files. A settings file with public values only can stay.
-4. Replace each found value with REDACTED. Check each file that changed, and repeat this until nothing is found.
+4. Replace each found value with a mark, such as REDACTED_TACEDRATEC. One value has the same mark in all files and in all copies,
+   so an agent sees which places use the same key. The mark comes from the value and a random key on this computer. Nobody can go back from it. Check each file that changed, and repeat this until nothing is found.
    A file with the same name and the same bytes as in step 1, and without a finding, is not read again here.
 5. Search all files and names for each value, also in other written forms. If one is there, or a check did not run, delete the copy.
    With leave_out, a file that cannot be cleaned is left out, and then all is checked again.
@@ -22,6 +23,7 @@ import base64
 import collections
 import functools
 import hashlib
+import hmac
 import html
 import json
 import os
@@ -34,10 +36,12 @@ import tempfile
 import urllib.parse
 from pathlib import Path
 
-from . import inside, integrity, judge, rules
+from . import advice, inside, integrity, judge, rules
 from .core import MAX_FILE, Checker, Incomplete, clean
 
 BLANK = "REDACTED"
+LETTERS = "REDACT"  # a mark with few different letters does not look like a random key to a scanner
+GUIDE = "AGENT-SAFE.md"
 ROUNDS = 12  # a round after the first one reads only the files that changed, so it is quick
 PREFIX = ".agent-safe-copy-"
 # The scanner can stop too early in a password such as "abc;def". These signs after a value belong to it, if more text follows.
@@ -118,15 +122,46 @@ def common(value):
     return len(value) < 8 and (value.isalpha() or len(value) < 5)
 
 
-def forms(value):
+def mark_of(key, value):
+    """REDACTED_ and 10 letters. The same value always has the same mark."""
+    n, out = int.from_bytes(hmac.new(key, b"mark\0" + value.encode("utf-8", "surrogatepass"), hashlib.sha256).digest()), ""
+    for _ in range(10):
+        n, at = divmod(n, len(LETTERS))
+        out += LETTERS[at]
+    return f"{BLANK}_{out}"
+
+
+def settings_form(data, key):
+    """A settings file (.env) with all its names, so that an agent knows which settings the program needs. Each value that is not public is a mark.
+    The number of lines stays. Returns (data, {mark: name}), or None if it is not text."""
+    text = judge.text_of(data)
+    if text is None or b"\0" in data:
+        return None
+    lines, marks = text.split("\n"), {}
+    for n, line in enumerate(lines):
+        if not judge.check_settings(line):
+            continue
+        m = SETTING.match(line)
+        good = m and not any(judge.random_text(w, 12) or judge.invented(w) for w in re.split(r"[^A-Za-z0-9]+", m.group(2)))
+        value = re.sub(r"\s+#\s.*$", "", m.group(3)).strip().strip("\"'") if good else line.strip()
+        mark = mark_of(key, value)
+        lines[n] = (m.group(1) if good else "# ") + mark + ("\r" if line.endswith("\r") else "")
+        marks[mark] = m.group(2) if good else "a line of a settings file"
+    return "\n".join(lines).encode("utf-8", "surrogatepass"), marks
+
+
+SETTING = re.compile(r"(\s{0,20}#{0,5}\s{0,20}(?:export\s{1,5})?([A-Za-z_][\w.:/@-]{0,80})\s{0,20}=\s{0,20})(.*)$")
+
+
+def forms(value, mark=BLANK):
     """The value as a file can have it: text, in an address, in JSON, in HTML, base64 and UTF-16."""
     texts = {value, urllib.parse.quote(value, safe=""), urllib.parse.quote(value), urllib.parse.quote_plus(value), json.dumps(value)[1:-1],
              json.dumps(value, ensure_ascii=False)[1:-1], html.escape(value), html.escape(value, quote=False), value.replace("/", "\\/")}
     raw = value.encode("utf-8", "surrogatepass")
     if len(value) >= 8:
         texts |= {base64.b64encode(raw).decode(), base64.urlsafe_b64encode(raw).decode(), base64.b64encode(raw).decode().rstrip("="), raw.hex()}
-    out = {t.encode("utf-8", "surrogatepass"): BLANK.encode() for t in texts}
-    out.update({t.encode(code, "surrogatepass"): BLANK.encode(code) for t in texts for code in ("utf-16-le", "utf-16-be")})
+    out = {t.encode("utf-8", "surrogatepass"): mark.encode() for t in texts}
+    out.update({t.encode(code, "surrogatepass"): mark.encode(code) for t in texts for code in ("utf-16-le", "utf-16-be")})
     return out
 
 
@@ -257,6 +292,28 @@ class Finder:
         return out
 
 
+def guide_text(places, kinds, left_out):
+    rows = [f"| `{m}` | {kinds.get(m, 'a found value')} | {', '.join(f'`{p}`' for p in where[:4])}{f' and {len(where) - 4} more' if len(where) > 4 else ''} |" for m, where in sorted(places.items(), key=lambda x: (-len(x[1]), x[0]))]
+    text = """# This project is a clean copy
+
+A tool made this copy for work with an AI agent. The real secrets are not here.
+
+- A text such as `REDACTED_` with ten letters is a mark. It stands for a real value that the owner has. The same mark is always the same value.
+- Keep each mark as it is. Do not guess the value, and do not put a new one in its place.
+- Best: do not change a line that has a mark. Then the owner gets your work back with the real value in its place.
+- New code that needs a secret must read it from a setting, such as an environment variable. Use the names in the settings files.
+- Some files are not here. The list is below. The real project has them, so do not remove code that uses them.
+- A program that needs a real value does not work here. Say so, and write tests with false values.
+"""
+    if rows:
+        text += "\n## Marks\n\n| Mark | What it is | Where |\n|---|---|---|\n" + "\n".join(rows[:300]) + "\n"
+        if len(rows) > 300:
+            text += f"\nAnd {len(rows) - 300} more marks.\n"
+    if left_out:
+        text += "\n## Files that are not here\n\n" + "\n".join(f"- `{n}`" for n in left_out[:100]) + "\n" + (f"\nAnd {len(left_out) - 100} more files.\n" if len(left_out) > 100 else "")
+    return text
+
+
 def files_of(root):
     return sorted(p for p in root.rglob("*") if p.is_file() and not p.is_symlink() and ".git" not in p.relative_to(root).parts)
 
@@ -274,9 +331,9 @@ def spread(work, function, names, *args):
 
 
 @functools.lru_cache(2)
-def table_of(values):
+def table_of(values, key):
     """{form: replacement} and its finder. Each reader makes it one time for the same values, because it is slow for thousands of them."""
-    table = {f: r for v in values for f, r in forms(v).items()}
+    table = {f: r for v in sorted(values, key=len) for f, r in forms(v, mark_of(key, v)).items()}
     return table, Finder(table)
 
 
@@ -296,15 +353,15 @@ def blank(root, checker, values, new=None, again=(), work=None, narrow=frozenset
         work.expect(sum(len(some) for some, wanted in jobs if some and (wanted or own_line)))
     for some, wanted in jobs:
         if some and (wanted or own_line):
-            for result in spread(work, blank_some, some, root, wanted, own_line):
+            for result in spread(work, blank_some, some, root, wanted, own_line, checker.key):
                 for name, n in result.items():
                     changed[name] = changed.get(name, 0) + n
     return changed
 
 
-def blank_some(names, root, values, own_line):
+def blank_some(names, root, values, own_line, key):
     changed = {}
-    table, finder = table_of(frozenset(v for v in values if not common(v)))
+    table, finder = table_of(frozenset(v for v in values if not common(v)), key)
     for rel in names:
         path = root / rel
         old = data = path.read_bytes()
@@ -321,7 +378,7 @@ def blank_some(names, root, values, own_line):
             for line, value in own_line[clean(rel)]:
                 v = value.encode("utf-8", "surrogatepass")
                 if line and line <= len(lines) and v in lines[line - 1]:
-                    lines[line - 1] = lines[line - 1].replace(v, BLANK.encode())
+                    lines[line - 1] = lines[line - 1].replace(v, mark_of(key, value).encode())
                     count += 1
             data = b"\n".join(lines)
         if data != old:
@@ -424,6 +481,7 @@ def git(root, *args):
         raise Incomplete("Git needed too much time.") from None
     if run.returncode:
         raise Incomplete("Git could not save the copy.")
+    return run.stdout
 
 
 def repository(root):
@@ -545,7 +603,8 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
     try:
         root = hidden / "copy"
         root.mkdir(mode=0o700)
-        left_out, dirty, large, history, opaque = [], [], [], [], []
+        left_out, dirty, large, history, opaque, settings = [], [], [], [], [], []
+        kinds = {}  # {mark: what it is}, for the guide
         work.stage("2. Write the copy")
         work.step("copy-files", len(listing), "files")
         if has_git:
@@ -572,8 +631,13 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
                 history.append(name)
                 continue
             if rules.is_secret_file(name) and not rules.is_public_key(name, data.decode("latin-1")) and (not rules.is_settings_file(name) or source.unknown_settings(data)):
-                left_out.append(name)
-                continue
+                form = settings_form(data, source.key) if rules.is_settings_file(name) else None
+                if form is None:
+                    left_out.append(name)
+                    continue
+                data = form[0]
+                settings.append(name)
+                kinds.update({m: f"the setting {source.hide(clean(n))}" for m, n in form[1].items()})
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
@@ -588,6 +652,24 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
             for name, n in changed.items():
                 blanked[name] = blanked.get(name, 0) + n
             return changed
+
+        def guide():
+            """A page for the agent: the rules, and what each mark is. It has no value. It is a part of the copy, so the last check reads it too."""
+            for checker_ in (source, *seen):
+                for fid, v in checker_.value_of.items():
+                    item = checker_.found.get(checker_.listed.get(fid, fid))
+                    if item and v in values:
+                        kinds.setdefault(mark_of(source.key, v), advice.name_of(item["rule"]).lower())
+            places = {}
+            for name in sorted({*blanked, *settings}):
+                path = root / name
+                if path.is_file() and not advice.VENDOR.search(name):
+                    for n, line in enumerate(path.read_bytes().split(b"\n"), 1):
+                        for m in judge.MARK.findall(line.decode("latin-1")):
+                            places.setdefault(m, []).append(f"{shown(name)}:{n}")
+            (root / page).write_text(guide_text(places, kinds, [shown(n) for n in left_out]), encoding="utf-8")
+        page = next(n for n in (GUIDE, *(f"AGENT-SAFE-{i}.md" for i in range(2, 1000))) if not os.path.lexists(root / n))
+        seen = []
 
         def search(new=None, again=()):
             """Look for all values in all files. Later, look for the new values only, and for all values in the files that changed."""
@@ -642,12 +724,15 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
         drop({*changed, *bad}, closed)
         for turn in range(ROUNDS):
             work.stage("4. Check the finished copy again" + (f". Round {turn + 1}" if turn else ""))
+            work.doing("Write the guide for the agent")
+            guide()
             work.doing("Save the copy as a new Git repository")
             repository(root)
             git(root, "add", "-A", "-f")
             git(root, "commit", "-q", "--allow-empty", "--no-verify", "-m", f"Clean copy of commit {commit}" if has_git else "Clean copy of a folder without Git")
             checker, result = check("join")
             work.doing("Look at the result of the last check")
+            seen.append(checker)
             not_text = checker.not_text
             learn(checker)
             flagged = {n.removesuffix(" (old version)").partition("!")[0] for n in checker.flagged}
@@ -673,6 +758,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
         else:
             raise Incomplete("A secret is still in the copy, so the copy was deleted.")
         work.doing("Write the lists for the result")
+        base = git(root, "rev-parse", "HEAD").decode().strip()
         os.rename(root, final)
         kept = {}  # each value that stays, wherever a check found it: in the history, in a commit message or in a file that is not in the copy
         if stay | narrow:
@@ -682,7 +768,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
             for fid, v in checker.value_of.items():  # the place that looks like a secret says more than the first one
                 kept.update({v: (file, line) for file, line in checker.lines_of.get(fid, ())[:1] if v in kept and line and (final / file).is_file()})
         decided = sum(1 for f in result["findings"] if f["kind"] == "secret" and f["severity"] == "block" and not f["blocks"])
-        return dict(values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=decided,
+        return dict(base=base, guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=decided,
                     dirty=[shown(n) for n in dirty], large=[shown(n) for n in large], not_copied=[shown(n) for n in not_copied],
                     history=[shown(n) for n in history], closed=[shown(n) for n in opaque], closed_stay=not leave_out, not_text=not_text,
                     nested=[] if has_git else [shown(clean(n)) for n in source.nested],

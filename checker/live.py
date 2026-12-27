@@ -25,12 +25,15 @@ STEPS = {  # key: (title, what it does)
     "judge": ("The judge", "Remove double findings, use the decisions of people, hide each value"),
     "copy-files": ("Write the copy", "Copy the files of one commit, without secret files"),
     "copy-search": ("Search the copy", "Look for each found value in each file, name and archive"),
-    "copy-blank": ("Blank the secrets", "Put REDACTED in the place of each found value"),
+    "bring-look": ("Look at the work of the agent", "Compare each file of the copy with its first version"),
+    "copy-blank": ("Blank the secrets", "Put a mark in the place of each found value"),
 }
 
 
 STAGE = "STAGE "
-PARTS = ("Check", "Write", "Blank", "Last check")  # of a clean copy. The text of each stage starts with its number
+PARTS = ("Check the project", "Write the copy", "Blank the secrets", "Check the finished copy")  # of a clean copy. The text of each stage starts with its number
+PART_SHARES = (30, 3, 27, 40)  # how much of the time each part needs, if we do not know the last run
+SHARES = {"files": 60, "names": 6, "history-context": 25, "history-shapes": 8, "judge": 1}
 READY = "Get the next step ready"
 QUIET = 15  # seconds without a new count. Then the screen says how long, because a person must know if the work stopped
 
@@ -155,6 +158,9 @@ class Screen(Work):
         self.begin = time.monotonic()
         self.part = 0  # of a clean copy: 1 to 4
         self.name = "agent-safe"  # the title of the panel
+        self.after = ""  # what comes after this work
+        self.past = []  # the seconds of the last run: four numbers for a copy, or {step: seconds}
+        self.part_start, self.ended, self.highest, self.kept = {}, None, 0, []
         self.speeds, self.counted, self.measured = [], 0, time.monotonic()  # real counts for the graph
         self.height = 0  # lines of the part that moves
         self.frame = 0
@@ -176,6 +182,12 @@ class Screen(Work):
             out.append(f"\x1b[38;2;{r};{g};{b}m{c}")
         return "".join(out) + "\x1b[0m"
 
+    @staticmethod
+    def shade(at, wide, light=0, first=(64, 224, 208), last=(150, 110, 255)):
+        """The color of one place of a bar. `light` makes it brighter."""
+        mix = [a + (z - a) * min(1, at / max(1, wide - 1)) for a, z in zip(first, last)]
+        return [round(x + (255 - x) * light) for x in mix]
+
     def width(self):
         return max(30, min(shutil.get_terminal_size((80, 24)).columns - 1, 96))
 
@@ -190,6 +202,16 @@ class Screen(Work):
 
     def bar(self, part, wide):
         full, rest = ("█", "░") if self.nice else ("#", "-")
+        if part is not None and self.nice:  # a light moves over the ready part, and the end grows in small steps
+            eighths = int(max(0, min(1, part)) * wide * 8)
+            n, more = divmod(eighths, 8)
+            text = full * n + (" ▏▎▍▌▋▊▉"[more] if more and n < wide else "")
+            at = self.frame * 2 % (wide + 40)
+            if self.color and n:
+                body = "".join(f"\x1b[38;2;{r};{g};{b}m{c}" for i, c in enumerate(text) for r, g, b in [self.shade(i, wide, 0.45 if abs(i - at) < 3 else 0)]) + "\x1b[0m"
+            else:
+                body = text
+            return body + self.paint(rest * (wide - len(text)), "2")
         if part is None:  # no count: a light that moves, not a percentage
             at = self.frame % (2 * wide - 2) if wide > 1 else 0
             at = min(at, 2 * wide - 2 - at)
@@ -238,66 +260,113 @@ class Screen(Work):
         self.speeds = [*self.speeds[-59:], max(0, count - self.counted) / (now - self.measured)]
         self.counted, self.measured = count, now
 
-    def region(self):
-        """The lines that move: a panel with the work of this moment."""
-        now, sign = self.now, "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if self.nice else "|/-\\"
-        badge = sign[self.frame % len(sign)] + " WORKING"
-        inner = self.width() - 5
-        wide = max(8, min(56, inner - 26))
-        spent = time.monotonic() - (now["start"] if now else self.idle_start)
-        total = f"total time {clock(time.monotonic() - self.begin)}"
-        light = lambda part: (" " * wide, lambda _: self.bar(part, wide))  # noqa: E731
-        rows = [[]] if self.roomy() else []
+    # ---- the plan of the whole work ---------------------------------------------------
+    def tasks(self):
+        """[(name, state, seconds, expected seconds or None)]. The state is "done", "now" or "later"."""
+        now = time.monotonic()
         if self.part:
-            rows += [self.way(), *([[]] if self.roomy() else [])]
+            out = []
+            for n, name in enumerate(PARTS, 1):
+                state = "done" if n < self.part or self.ended else "now" if n == self.part else "later"
+                begin, end = self.part_start.get(n), self.part_start.get(n + 1, self.ended)
+                spent = (end or now) - begin if begin else 0
+                out.append((name, state, spent, self.past[n - 1] if len(self.past) == len(PARTS) else None))
+            return out
+        if len(self.plan) < 3:
+            return []
+        done = {s["key"]: s["seconds"] for s in self.done}
+        past = self.past if isinstance(self.past, dict) else {}
+        here = self.now["key"] if self.now else None
+        return [(STEPS[k][0], "now" if k == here else "done" if k in done else "later", now - self.now["start"] if k == here else done.get(k, 0), past.get(k)) for k in self.plan]
+
+    def overall(self, tasks):
+        """(part from 0 to 1, seconds left or None). It comes from the times of the last run, so the screen says "about"."""
+        known = all(t[3] is not None for t in tasks)
+        usual = PART_SHARES if self.part else [SHARES.get(k, 3) for k in self.plan]
+        weights = [max(0.1, t[3]) if known else w for t, w in zip(tasks, usual)]
+        ready = 0
+        for (_, state, spent, _), w in zip(tasks, weights):
+            if state == "done":
+                ready += w
+            elif state == "now":
+                step = self.step_part()
+                ready += w * (min(0.95, spent / w) if known else 0.9 * step if step is not None else 0.3)
+        self.highest = max(self.highest, min(0.99, ready / sum(weights)))  # it never goes back
+        return self.highest, (1 - self.highest) * sum(weights) if known else None
+
+    def step_part(self):
+        now = self.now
+        if not now or now["note"]:
+            return None
+        part = now["bytes"] / now["weight"] if now["weight"] else now["count"] / now["total"] if now["total"] else None
+        return None if part is None else min(1, part)
+
+    def detail(self, wide):
+        """What the program does at this moment."""
+        now = self.now
+        light = lambda part: (" " * wide, lambda _: self.bar(part, wide))  # noqa: E731
         if not now:
-            rows += [[(self.idle, "1")], [light(None), (f"  {clock(spent)}", "2")], [(total, "2")]]
-            return ["", *self.panel(rows, self.name, badge)]
+            return [[(self.idle, "1")], [light(None), (f"  {clock(time.monotonic() - self.idle_start)}", "2")]]
+        part, spent = self.step_part(), time.monotonic() - now["start"]
         title, what = STEPS[now["key"]]
-        part = None
-        if now["weight"] and not now["note"]:
-            part = now["bytes"] / now["weight"]
-        elif now["total"] and not now["note"]:
-            part = now["count"] / now["total"]
-        if part is not None:
-            part = min(1, part)
-        rows.append([(title, "1"), (f"   step {self.plan.index(now['key']) + 1} of {len(self.plan)}" if now["key"] in self.plan else "", "36")])
-        rows.append([(what, "2")])
+        planned = not self.part and len(self.plan) > 2  # the plan has the title
+        rows = ([] if planned else [[(title, "1")]]) + ([] if self.part else [[(what, "2")]])
         rows.append([light(part), (f" {int(part * 100):3}%", "1") if part is not None else ("  no count here", "2"), (f"  {clock(spent)}", "2")])
-        count = f"{number(now['count'])} of {number(now['total'])} {now['unit']}" if now["total"] is not None else ""
         if part is not None:
             left = f"   about {clock(spent / part - spent)} left here" if spent > 5 and 0.03 < part < 1 else ""
+            count = f"{number(now['count'])} of {number(now['total'])} {now['unit']}" if now["total"] is not None else ""
             rows.append([(count, None), (left, "33")])
-        if now["note"]:
+            if len(self.speeds) > 2 and any(self.speeds):
+                rows.append([("speed ", "2"), (self.graph(max(8, wide - 6)), self.blend), (f"  {number(round(sum(self.speeds[-5:]) / len(self.speeds[-5:])))} in a second", "2")])
+        elif now["note"]:
             rows.append([(now["note"], "2")])
-        if self.now and part is not None and len(self.speeds) > 2 and any(self.speeds):
-            rows.append([("speed ", "2"), (self.graph(max(8, wide - 6)), self.blend), (f"  {number(round(sum(self.speeds[-5:]) / len(self.speeds[-5:])))} {now['unit']} in a second", "2")])
         still = time.monotonic() - self.moved
         if still > QUIET:
             rows.append([(f"The last count was {clock(still)} ago. A large file needs time. The tool still works", "33")])
+        return rows
+
+    def region(self):
+        """The lines that move: the whole work, the plan, and this moment."""
+        sign = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if self.nice else "|/-\\"
+        badge = sign[self.frame % len(sign)] + " WORKING"
+        inner = self.width() - 5
+        wide = max(8, min(56, inner - 26))
+        yes, here, later = "✓●○" if self.nice else "x*o"
+        tasks, room = self.tasks(), max(9, shutil.get_terminal_size((80, 24)).lines - 5)  # if the panel is higher than the terminal, it cannot be drawn again in its place
+        spent = clock(time.monotonic() - self.begin)
+        rows, detail = [], self.detail(max(8, wide - 4) if tasks else wide)
+        if tasks:
+            part, left = self.overall(tasks)
+            rows += [[("", None)], [(" " * wide, lambda _: self.bar(part, wide)), (f"  about {int(part * 100)}%", "1")],
+                     [(f"{spent} until now", None), (f"   about {clock(left)} left" if left is not None else "", "33"), (f"   the last time needed {clock(sum(t[3] for t in tasks))}" if left is not None else "", "2")], [("", None)]]
+            at = next((i for i, t in enumerate(tasks) if t[1] == "now"), sum(t[1] == "done" for t in tasks))
+            fixed = len(rows) + len(detail) + 5
+            shown = [i for i in range(len(tasks)) if len(tasks) + fixed <= room or at - 1 <= i <= at + 1]  # a small terminal: only the tasks near this one
+            if room < len(shown) + fixed:
+                rows = [r for r in rows if r != [("", None)]]
+                shown = [i for i in shown if i == at]
+            for i in shown:
+                name, state, seconds, expected = tasks[i]
+                mark, code = {"done": (yes, "32"), "now": (here if self.frame % 10 < 6 else later, "1;36"), "later": (later, "2")}[state]
+                time_ = clock(seconds) if state != "later" else f"about {clock(expected)}" if expected is not None else ""
+                rows.append([(f"{mark} ", code), (f"{i + 1}  {name:<34}"[:max(12, inner - 16)], "1" if state == "now" else None if state == "done" else "2"), (time_, "2")])
+                if i == at and state != "done":
+                    rows += [[("     ", None), *r] for r in detail]
+            if at >= len(tasks):
+                rows += detail
+        else:
+            rows += [[("", None)], *detail, [(f"total time {spent}", "2")]]
         sure, maybe = self.found()
-        dot = " · " if self.nice else " - "
-        rows += [[]] if self.roomy() else []
-        rows.append([("● " if self.nice else "* ", "1;31" if sure else "2"), (f"{number(sure)} certain", "1;31" if sure else "2"), ("   ", None), ("● " if self.nice else "* ", "33" if maybe else "2"), (f"{number(maybe)} possible", "33" if maybe else "2"),
-                     (f"   {dot.strip()} {total}", "2")])
+        dot = "● " if self.nice else "* "
+        if sure or maybe or tasks:
+            rows += [[("", None)]] if len(rows) + 5 < room else []
+            rows.append([(dot, "1;31" if sure else "2"), (f"{number(sure)} certain", "1;31" if sure else "2"), ("   ", None), (dot, "33" if maybe else "2"), (f"{number(maybe)} possible", "33" if maybe else "2")])
+        if self.after and len(rows) + 4 < room:
+            rows.append([("next  ", "36"), (self.after, "2")])
         if self.checker and self.checker.problems:
             n = len(self.checker.problems)
             rows.append([(f"NOT CHECKED: {number(n)} {'part' if n == 1 else 'parts'}. The answer will be NOT KNOWN, until you repair this", "1;35")])
         return ["", *self.panel(rows, self.name, badge)]
-
-    @staticmethod
-    def roomy():
-        """Is the terminal high enough for empty lines? If the panel is higher than the terminal, it cannot be drawn again in its place."""
-        return shutil.get_terminal_size((80, 24)).lines >= 22
-
-    def way(self):
-        """The four parts of a clean copy, and where we are."""
-        yes, here, later, line = "✓●○━" if self.nice else "x*o-"
-        out = []
-        for n, name in enumerate(PARTS, 1):
-            out += [(f" {line * 3} ", "32" if n <= self.part else "2")] if n > 1 else []
-            out.append((f"{yes if n < self.part else here if n == self.part else later} {name}", "32" if n < self.part else "1;36" if n == self.part else "2"))
-        return out
 
     def erase(self):
         if self.height:
@@ -368,8 +437,11 @@ class Screen(Work):
         self.end()
         self.plan, self.speeds = [], []
         self.part = int(text[0]) if text[:1].isdigit() else 0
-        self.line()
-        self.line(self.fit([("  " + text, "1;36")]))
+        if self.part:
+            self.part_start.setdefault(self.part, time.monotonic())
+        else:
+            self.line()
+            self.line(self.fit([("  " + text, "1;36")]))
 
     def finished(self, step):
         title = STEPS[step["key"]][0]
@@ -378,10 +450,24 @@ class Screen(Work):
         count = f"{number(step['count'])} {unit}" if unit else ""
         if step["bytes"]:
             count += f", {size(step['bytes'])}"
-        self.line(self.fit([(f"  {mark} ", code), (f"{title:<34}", None), (f"{count:<32}", "2"), (clock(step["seconds"]), "2")]))
+        if self.part and step["ok"]:
+            return  # the plan shows the parts of a copy
+        self.keep(self.fit([(f"  {mark} ", code), (f"{title:<34}", None), (f"{count:<32}", "2"), (clock(step["seconds"]), "2")]))
+
+    def keep(self, text):
+        """A finished step. The panel has the plan, so the lines come together at the end, and the screen stays quiet."""
+        self.kept.append(text)
+        if len(self.plan) < 3 and not self.part:
+            self.show_kept()
+
+    def show_kept(self):
+        for text in self.kept:
+            self.line(text)
+        self.kept = []
 
     def close(self):
         self.stop_readers()
+        self.show_kept()
         with self.lock:
             if self.now:
                 self.end(ok=False)
@@ -398,7 +484,13 @@ class Screen(Work):
 
     def finish(self):
         """The last line of the work, so that a person sees that it ended."""
+        with self.lock:
+            self.end()
+            self.ended = time.monotonic()
         self.line()
+        for n, (name, _, seconds, _) in enumerate(self.tasks() if self.part else [], 1):
+            self.kept.append(self.fit([(f"  {'✓' if self.nice else 'ok'} ", "32"), (f"{n}. {name:<34}", None), (clock(seconds), "2")]))
+        self.show_kept()
         self.line(self.fit([(f"  {'✓' if self.nice else 'ok'} FINISHED", "1;32"), (f"  total time {clock(time.monotonic() - self.begin)}", "2")]))
         self.line()
 

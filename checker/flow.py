@@ -85,6 +85,19 @@ def remember(checker, **news):
     checker._save(FILE, data)
 
 
+def times(checker, copy=False):
+    """The seconds of the last run, so that the screen can say how long this one takes. Without it: nothing."""
+    data = load(checker)
+    good = lambda x: isinstance(x, (int, float)) and 0 <= x < 1e6  # noqa: E731
+    if not copy:
+        steps = (data.get("check") or {}).get("steps")
+        return {k: v for k, v in steps.items() if good(v)} if isinstance(steps, dict) else {}
+    parts, check = (data.get("copy") or {}).get("parts"), (data.get("check") or {}).get("seconds")
+    if isinstance(parts, list) and len(parts) == 4 and all(map(good, parts)):
+        return parts
+    return []
+
+
 def safe_path(checker, path):
     """The path, or None if a found secret is in it."""
     text = str(path)
