@@ -1,5 +1,21 @@
 # Changes
 
+## 0.21.1, 2026-12-28
+
+**Update before you use the review.** Attack run 17 found 18 holes, 6 of them important. All are repaired. Make a new copy.
+
+- **Repaired, important:** an answer to the questions ran Git in the store of the copy, and followed links in it. An agent that worked in the copy could start a program with this, or make the tool delete a file of the project. The tool now compares each file with its own list, runs no Git in the old store, and follows no link.
+- **Repaired, important:** a dangerous file with "!" in its path, or with a strange or very long name, was not a question. If a finding belongs to no file, there is no copy now.
+- **Repaired, important:** a file with a name such as "x (old version)" could count as read, with a key in it.
+- **Repaired, important:** "It is fine" counts only for this text, in this place. Before, a different file with the same hidden letter was fine too.
+- Own code in a folder such as `libs/ours` is no library if the text is also in a document, a comment, a settings file or in quotes.
+- Equal files in folders with different rules are read separately.
+- A question shows the rare and dangerous signs first, and says if it does not show all places. An old page cannot answer a new copy. In the terminal, the cursor is on the safe answer.
+- Code behind a value in quotes stays, such as `')));`. A sign such as `\u003d` in a JSON file stays valid. A short password is not replaced inside a longer name.
+- In a `.env` file, a random text behind a name such as `AUTH_CLIENT_ID` or `SITE_KEY` is a mark now. It is public by design, but other scanners stop at it. A switch such as `true`, and a number such as `TOKEN_EXPIRE_MINUTES=60`, stay, so that the program starts.
+- After a copy, the tool lists the lines where a different scanner can stop.
+- The list of dangerous names of variables counts small letters too, and has more names.
+
 ## 0.21.0, 2026-12-28
 
 **The review of a clean copy is made for a person now.** `agent-safe review PROJECT`, or "Answer the questions" in the menu.

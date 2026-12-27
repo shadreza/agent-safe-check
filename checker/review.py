@@ -9,6 +9,8 @@ The lock of the page: PBKDF2-HMAC-SHA-256 makes two keys from the password. HMAC
 and a second HMAC proves that nobody changed it. Python has no AES in its library, and these parts are in each browser.
 """
 import base64
+import bisect
+import collections
 import getpass
 import hashlib
 import hmac
@@ -20,6 +22,7 @@ from html import escape
 from pathlib import Path
 
 from . import judge, rules
+from .core import Incomplete
 
 TURNS = 600_000  # a guess of the password must be slow
 AROUND = 2  # lines before and behind
@@ -113,14 +116,30 @@ HIDDEN = (rules.TURN, rules.ROW, rules.TAGS, rules.MANY)
 def signs(text):
     """The places of the letters that nobody can see: [(start, end)]."""
     rest = rules.FLAG.sub(lambda m: "x" * len(m.group()), text)
-    return sorted({(m.start(), m.end()) for p in HIDDEN for m in p.finditer(rest)})
+    out = []
+    for a, b in sorted({(m.start(), m.end()) for p in HIDDEN for m in p.finditer(rest)}):
+        if out and a < out[-1][1]:
+            out[-1] = out[-1][0], max(b, out[-1][1])  # two rules can see the same place
+        else:
+            out.append((a, b))
+    return out
 
 
 def group(checker, message, data):
-    """Files with the same question: the same message, and the same hidden letters or the same bytes."""
+    """Files with the same question: the same message, and the same full lines with hidden letters. If letters change the order of the text, or if there is a different message, all bytes count."""
     text = judge.text_of(data) or ""
-    found = "\0".join(text[a:b] for a, b in signs(text)[:2000]) if "invisible" in message else ""
-    return checker.ident("review", message, found or data)
+    if "invisible" in message and not rules.TURN.search(text):
+        rows, lines = text.split("\n"), hashlib.sha256()
+        starts, at = [], 0
+        for row in rows:
+            starts.append(at)
+            at += len(row) + 1
+        numbers = sorted({n for a, b in signs(text) for n in range(bisect.bisect_right(starts, a) - 1, bisect.bisect_right(starts, max(a, b - 1)))})
+        if numbers:
+            for n in numbers:
+                lines.update(rows[n].encode("utf-8", "surrogatepass") + b"\n")
+            return checker.ident("review", message, lines.digest())
+    return checker.ident("review", message, hashlib.sha256(data).digest())
 
 
 def show(text):
@@ -142,10 +161,12 @@ def lines_around(rows, line, start, end, wide=110):
 
 
 def read(folder, name):
-    path = Path(folder, name)
-    if path.is_symlink() or not path.is_file():
+    from . import bringback  # it uses this file too
+    try:
+        got = bringback.read(folder, name)  # no part of the path can be a link
+    except Incomplete:
         return None
-    return judge.text_of(path.read_bytes())
+    return judge.text_of(got[0]) if got else None
 
 
 def value_at(checker, folder, ask):
@@ -180,42 +201,48 @@ def cards(checker, folder, asks):
             continue
         text = read(folder, ask["files"][0]) or ""
         places, code = signs(text) if "invisible" in ask["message"] else [], []
-        for a, b in places[:3]:
+        counts = collections.Counter(c for a, b in places for c in text[a:b] if show(c) != c)
+        rare = lambda p: (not (rules.TAGS.search(text[p[0]:p[1]]) or rules.TURN.search(text[p[0]:p[1]])), min((counts[c] for c in text[p[0]:p[1]] if c in counts), default=0), p)  # noqa: E731
+        many = len(places)
+        if not places and (m := rules.ORDERS.search(text)) and "dangerous order" in ask["message"]:
+            places, many = [(m.start(), min(m.end(), m.start() + 200))], 1
+        for a, b in sorted(sorted(places, key=rare)[:8]):
             line, start = text.count("\n", 0, a) + 1, a - text.rfind("\n", 0, a) - 1
             code.append((f"{ask['files'][0]}:{line}", lines_around(text.split("\n"), line, start, start + b - a)))
-        kinds = {}
-        for c in (c for a, b in places for c in text[a:b]):
-            if show(c) != c:
-                kinds[c] = kinds.get(c, 0) + 1
         why = ask["message"]
-        if kinds:
-            why += " Here: " + ", ".join(f"{n:,} times ⟨{ord(c):04X}⟩ {unicodedata.name(c, 'a sign without a name').lower()}" for c, n in sorted(kinds.items(), key=lambda x: -x[1])[:5]) \
+        if not code:
+            why += " The tool cannot show one line for this. Look at the file in the copy before you answer."
+        if many > len(code):
+            why += f" ATTENTION: you see {len(code)} of {many:,} places, the rare ones first. Look at the file too."
+        if counts:
+            some = sorted(counts.items(), key=lambda x: x[1])
+            why += " Here: " + ", ".join(f"{n:,} times ⟨{ord(c):04X}⟩ {unicodedata.name(c, 'a sign without a name').lower()}" for c, n in some[:10]) + (f", and {len(some) - 10} other signs" if len(some) > 10 else "") \
                 + ". In a list of special letters, as in an editor, this is normal. In a sentence or an order for an AI tool, it is not."
-        out.append(dict(title=ask["files"][0].rsplit("/", 1)[-1], why=why, code=code, files=ask["files"], fine="It is fine", bad="Take it out of the copy"))
+        out.append(dict(title=show(ask["files"][0].rsplit("/", 1)[-1]), why=why, code=code, files=ask["files"], fine="It is fine", bad="Take it out of the copy"))
     return out
 
 
-def code_of(checker, asks):
+def code_of(checker, asks, folder="", then=0):
     """A short name for this list of questions, so that an old page cannot answer new questions."""
-    number, out = int(checker.ident("asks", json.dumps([a["id"] for a in asks])), 16), ""
+    number, out = int(checker.ident("asks", json.dumps([asks, str(folder), then])), 16), ""
     for _ in range(3):
         number, at = divmod(number, len(LETTERS))
         out += LETTERS[at]
     return out
 
 
-def body(checker, name, some, asks, libraries, rest):
+def body(answer, name, some, libraries, rest):
     """The inner page. Each text of the project goes through escape()."""
     e, out = escape, []
     for n, c in enumerate(some, 1):
         code = "".join(f"<p class=soft><code>{e(show(file))}</code></p><pre>" + "\n".join(f"<span class=soft>{number:>5}</span>  {e(before)}" + (f"<mark>{e(mark)}</mark>{e(behind)}" if mark else "") for number, before, mark, behind in lines) + "</pre>" for file, lines in c["code"])
-        files = f"<details><summary>{len(c['files'])} files with the same question</summary>" + "<br>".join(f"<code>{e(show(f))}</code>" for f in c["files"]) + "</details>" if len(c["files"]) > 1 else "" if c["code"] else "".join(f"<p><code>{e(show(f))}</code></p>" for f in c["files"])
+        files = f"<details{' open' if len(c['files']) <= 12 else ''}><summary>{len(c['files'])} files with the same question. Your answer counts for all of them</summary>" + "<br>".join(f"<code>{e(show(f))}</code>" for f in c["files"]) + "</details>" if len(c["files"]) > 1 else "" if c["code"] else "".join(f"<p><code>{e(show(f))}</code></p>" for f in c["files"])
         out.append(f"<section class=ask data-n={n}><p class=soft>Question {n} of {len(some)}</p><h3><code>{e(c['title'])}</code></h3><p>{e(show(c['why']))}</p>{code}{files}"
                    f"<button data-say=fine aria-pressed=false>{e(c['fine'])}</button><button data-say=bad aria-pressed=false>{e(c['bad'])}</button></section>")
     known = "".join(f"<li><code>{e(show(n))}</code>: {c:,}</li>" for n, c in sorted(libraries.items(), key=lambda x: -x[1]))
     return (f"<h1>Review: {e(name)}</h1><div id=top><p><b id=left></b></p><div id=line><div id=bar></div></div></div>"
             f"<p>{len(some)} questions. The tool cannot answer them alone. Not sure? Choose the second button: the copy is safer, and the project keeps the text.</p>{''.join(out)}"
-            f"<section id=end data-id={code_of(checker, asks)} hidden><h2>Done. Write this in the terminal:</h2><p><code id=code></code></p></section>"
+            f"<section id=end data-id={e(answer)} hidden><h2>Done. Write this in the terminal:</h2><p><code id=code></code></p></section>"
             + (f"<details><summary>{sum(libraries.values()):,} names that you do not need to look at: libraries declare them</summary><p>A name that a public library declares is not a secret of your project.</p><ul>{known}</ul></details>" if libraries else "")
             + f"<details><summary>All lists of the copy: what was blanked, and what was left out</summary>{rest}</details>")
 
@@ -228,7 +255,7 @@ def parse(text, code, count):
         return None
     if parts[1:] == ["ok"]:
         return set()
-    if not all(p.isdigit() and 1 <= int(p) <= count for p in parts[1:]):
+    if not all(p.isascii() and p.isdigit() and 1 <= int(p) <= count for p in parts[1:]):
         return None
     return {int(p) for p in parts[1:]}
 

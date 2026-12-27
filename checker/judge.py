@@ -798,6 +798,14 @@ def address_parts(value):
     return m.group(1), m.group(2) or "", m.group(3), m.group(4)
 
 
+TUNING = re.compile(r"(?:EXPIR\w*|MINUTES?|SECONDS?|HOURS?|DAYS?|TTL|TIMEOUT|LIFETIME|MAX|MIN|LIMIT|COUNT|SIZE|LENGTH|LEN|ROUNDS|RETRIES|RATE|PORT|TOKENS|ENABLED?|DISABLED?|DEBUG|REQUIRED|VERSION)$", re.I)
+
+
+def is_switch(name, value):
+    """TOKEN_EXPIRE_MINUTES=60 and AUTH_ENABLED=true: the name has a word of a secret, but the value is a number or a switch."""
+    return bool(re.fullmatch(r"(?i)true|false", value) or TUNING.search(name) and re.fullmatch(r"\d{1,6}", value) and not re.search(r"pass|pin|code|otp", name, re.I))
+
+
 def check_settings(text):
     """The lines of a settings file (.env) that a person must read. An empty list means: each line is a public or simple value.
 
@@ -821,6 +829,8 @@ def check_settings(text):
             unknown.append((n, name))  # ${NAME:-the password}
             continue
         if not value or PLACEHOLDER.search(value) and re.search(r"\w", value) or re.fullmatch(r"(?i)true|false|null|none|yes|no|on|off|\d{1,5}", value) and not re.search(SECRET_WORD, name, re.I):
+            continue
+        if is_switch(name, value) and not behind:
             continue
         address = address_parts(value)
         if address and MARK.fullmatch(address[2]):
@@ -852,8 +862,9 @@ def mask(value):
 def name_class(file):
     """All that the readers and the scanner see of a name. Two equal files with the same class have the same result, so one of them is read.
     Each rule that looks at a name must be in here. A test compares this list with the code."""
+    from . import rules
     last = file.rsplit("/", 2)[-2:]
-    return (*last, *(bool(rule.search(file)) for rule in (TEST_FOLDER, TEST_PATH, TRANSLATION, RANDOM_IS_NORMAL, forms.CHAT)), file.startswith(".git/"), file.startswith("("))
+    return (*last, *(bool(rule.search(file)) for rule in (TEST_FOLDER, TEST_PATH, TRANSLATION, RANDOM_IS_NORMAL, forms.CHAT)), file.startswith(".git/"), file.startswith("("), rules.must_be_text(file))
 
 
 def check_hit(rule, match, value, file):

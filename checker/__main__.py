@@ -101,20 +101,6 @@ def save(path, text):
         raise
 
 
-def kept_asks(checker, asks):
-    """The questions for later. A file name with a secret in it is not saved."""
-    good = lambda n: checker.safe_name(n) == n  # noqa: E731
-    out = []
-    for q in asks:
-        q = dict(q)
-        if q["kind"] == "name":
-            q.update(file=q["file"] if good(q["file"]) else "", declared=q["declared"] if q["declared"] and good(q["declared"][0]) else None)
-        else:
-            q["files"] = [n for n in q["files"] if good(n)] or [""]
-        out.append(q)
-    return out
-
-
 def look(a):
     """The questions of the last clean copy: make the closed page, ask them here, or take the answer."""
     checker = Checker(a.project)
@@ -127,7 +113,7 @@ def look(a):
         flow.note(checker, "looked")
         print("There is no question. The copy is ready.")
         return 0
-    code = review.code_of(checker, asks)
+    code = review.code_of(checker, asks, folder, last.get("time"))
     if a.here:
         a.answer = menu.ask_all(live.Screen(), review.cards(checker, folder, asks), code)
         if not a.answer:
@@ -137,13 +123,15 @@ def look(a):
         bad = review.parse(a.answer, code, len(asks))
         if bad is None:
             raise Incomplete(f"This is not an answer for these questions. It starts with {code}, for example {code}-ok or {code}-2-5.")
-        answers = checker._json("answers.json")
-        answers.update({q["id"]: "fine" if n not in bad else "secret" if q["kind"] == "name" else "out" for n, q in enumerate(asks, 1)})
+        known, answers = bringback.load_list(checker, folder), checker._json("answers.json")
+        for n, q in enumerate(asks, 1):
+            if q["kind"] == "name":
+                answers[q["id"]] = "secret" if n in bad else "fine"
+            else:
+                answers.update({checker.ident("fine", q["id"], os.fsencode(f)): "out" if n in bad else "fine" for f in q["files"]})
         checker._save("answers.json", answers)
-        changed, out, listing = cleancopy.answer(a.project, folder, asks, bad)
-        old = bringback.load_list(checker, folder)
-        import hashlib
-        bringback.save_list(checker, folder, {n: old[n] if n in old and old[n][0] == oid else [oid, hashlib.sha256((Path(folder) / n).read_bytes()).hexdigest()] for n, oid in listing.items()})
+        changed, out, new = cleancopy.answer(a.project, folder, asks, bad, known)
+        bringback.save_list(checker, folder, new)
         flow.remember(checker, copy={**last, "asks": [], "risks": 0, "time": int(time.time())}, looked=time.time() + 1)
         print(f"Thank you. {len(asks) - len(bad)} are fine." + (f" Blanked in {len(changed)} files. {len(out)} files are out of the copy." if bad else "") + "\nThe tool remembers your answers for the next copy. The copy is ready for the agent.")
         return 0
@@ -158,7 +146,7 @@ def look(a):
     if out.parent.resolve().is_relative_to(checker.root):
         raise Incomplete("The folder for the page is in the project.")
     out.parent.mkdir(mode=0o700, exist_ok=True)
-    save(out, review.page(name, review.body(checker, name, review.cards(checker, folder, asks), asks, last.get("libraries") or {}, rest), password, report.STYLE))
+    save(out, review.page(name, review.body(code, name, review.cards(checker, folder, asks), last.get("libraries") or {}, rest), password, report.STYLE))
     print(f"  The page is ready: {checker.safe_name(str(out))}")
     if (far := flow.fetch(out)):
         print(f"\n  The browser is on a different computer? Run this there, and then open the file:\n\n    {far}")
@@ -195,7 +183,7 @@ def copy(a, work):
         for s in work.done:
             row = steps.setdefault(s["key"], [s["key"], 0, 0, 0])
             row[1:] = [row[1] + 1, row[2] + s["count"], round(row[3] + s["seconds"], 1)]
-        flow.remember(checker, copies=dict(list(copies.items())[-20:]), copy=dict(asks=kept_asks(checker, r["asks"]), libraries=r["libraries"], guide=r["guide"], parts=parts, steps=list(steps.values()), rounds=r["rounds"], version=doctor.VERSION, back=True, time=int(time.time()), folder=folder, mark=mark, risks=len(r["asks"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
+        flow.remember(checker, copies=dict(list(copies.items())[-20:]), copy=dict(asks=r["asks"], libraries=r["libraries"], guide=r["guide"], parts=parts, steps=list(steps.values()), rounds=r["rounds"], version=doctor.VERSION, back=True, time=int(time.time()), folder=folder, mark=mark, risks=len(r["asks"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
     work.finish()
     work.close()
 
@@ -229,6 +217,8 @@ def copy(a, work):
         print(f"  Blanked: {sum(c for _, c in packages):,} values in {len(packages):,} files of packages (code of other people). If a package does not work, install it again in the copy:" + listed(f"{n} ({c})" for n, c in packages))
     if r["broken"]:
         print(f"  Do not work now, because a mark is in the place of a number or a different form: {len(r['broken']):,} files" + listed(r["broken"]))
+    if r["others"]:
+        print(f"  A different scanner can stop at {len(r['others']):,} lines. This tool put them aside, because they are labels or public IDs. Look at them, and accept them there:" + listed(f"{n}:{line}" for n, line in r["others"]))
     if r["decided"]:
         print(f"  Not blanked: {r['decided']} values, because a person decided about them")
     print("  The keys still work. Cancel them at the provider.")

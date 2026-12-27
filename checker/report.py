@@ -197,6 +197,7 @@ def copy_page(r, name):
              ("Names that stay", "They look like a secret, but the code uses them as the name of a class, function or variable. Look at each place.", [where(dict(file=n, line=line)) for n, line in r["names"]]),
              ("Blanked in the files of the project", "The code can need a change here.", counted(ours_packages[0])),
              ("Files that do not work now", "A mark is in the place of a number or a different form. Give the program a test value.", code(r.get("broken", []))),
+             ("Lines where a different scanner can stop", "This tool put them aside: they are labels, or IDs that are public by design. Look at them. If they are fine, accept them in the other scanner.", [where(dict(file=n, line=line)) for n, line in r.get("others", [])]),
              ("Blanked in packages", "This is the code of other people. If a package does not work, install it again in the copy.", counted(ours_packages[1])),
              ("Left out: secret files", "", code(r["left_out"])), ("Left out: files that cannot be cleaned", "", code(r["dirty"])),
              ("Left out, because you chose it", f"{r.get('not_wanted', 0):,} files.", code(r.get("without", []))),

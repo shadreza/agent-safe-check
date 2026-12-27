@@ -28,6 +28,7 @@ import hashlib
 import hmac
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -201,12 +202,29 @@ CALM = re.compile(r"\s*#[#\sA-Za-z,.'()-]*")  # a comment with words only
 SPEAKS = re.compile(judge.PASSWORD_WORD + "|" + judge.SHORT_WORD + "|" + judge.KEY_WORD + "|" + judge.ACCESS_WORD, re.I)
 
 
+SCANNED = re.compile(r"access|auth|api|credential|creds|key|passw|secret|token|client|account|tenant|app", re.I)
+
+
+def seems_random(name, value):
+    """Other scanners stop at a random text behind a name such as AUTH_CLIENT_ID, also if it is public by design. A mark is as good for the agent."""
+    if not SCANNED.search(name) or not re.fullmatch(r"[\w.=+/-]{10,200}", value) or not re.search(r"\d", value):
+        return False
+    counts = collections.Counter(value)
+    return -sum(n / len(value) * math.log2(n / len(value)) for n in counts.values()) >= 3 and not re.fullmatch(r"[a-z]+(?:[._/-][a-z]+)*[._/-]?v?\d{0,3}", value)
+
+
 def public_line(line):
     """Can this line of a settings file stay? This is stricter than the check, because the full file was left out before. What is not known as public is a mark."""
     line = line.removesuffix("\r")
     if not line.strip() or CALM.fullmatch(line) and not SPEAKS.search(line):
         return True
     m = SETTING.match(line)
+    if m and not line.lstrip().startswith("#"):
+        name, value = m.group(2), m.group(3).strip().strip("\"'")
+        if judge.is_switch(name, value):
+            return True  # a program stops if a number or a switch is a word
+        if seems_random(name, value):
+            return False
     if not m or judge.check_settings(line) or COMMENT_BEHIND.search(m.group(3)):
         return False
     value = m.group(3).strip().strip("\"'")
@@ -265,6 +283,30 @@ def places_some(names, root, wanted):
         for v in finder.near(data):
             place = rel, data.count(b"\n", 0, data.find(finder.raws[v])) + 1
             out[v] = min(out.get(v, place), place)
+    return out
+
+
+DOCUMENTED = re.compile(r"@(?:param|var|return|returns|throws|property(?:-read|-write)?|method|see|uses|type|extends|implements|template|mixin)\b")
+
+
+def texts_some(names, root, wanted):
+    """{value: (file, line)} of the first place where the value is not used as a name of the code: in a document, a settings file, a comment, or a text in quotes."""
+    out = {}
+    finder = Finder(wanted)
+    for rel in names:
+        data = (root / rel).read_bytes()
+        code = judge.kind_of(rel) == "code" and not rel.lower().endswith(NO_PROGRAM)
+        for v in finder.near(data):
+            raw, at, tries = finder.raws[v], -1, 0
+            while (at := data.find(raw, at + 1)) >= 0:
+                tries += 1
+                row = data[max(data.rfind(b"\n", 0, at) + 1, at - 400):at].decode("latin-1")
+                whole = at - len(row) == 0 or data[at - len(row) - 1:at - len(row)] == b"\n"
+                used = code and tries < 2000 and whole and (DOCUMENTED.search(row) or not judge.comment(row + "x") and not IN_COMMENT.search(row) and not any(row.count(q) % 2 for q in "\"'`"))
+                if not used:
+                    place = rel, data.count(b"\n", 0, at) + 1
+                    out[v] = min(out.get(v, place), place)
+                    break
     return out
 
 
@@ -393,6 +435,8 @@ def is_broken(name, old, new):
     """Did a mark break this file? For example a number: PIN = 12345678 becomes a name that does not exist."""
     if name.lower().endswith(tuple("." + e for e in CODE_ENDS - {"json", "toml"})) and BARE.search(new) and not BARE.search(old):
         return True
+    if name.lower().endswith((".php", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx")) and any(old.count(q) != new.count(q) for q in (b"'", b'"')):
+        return True  # a quote is gone, or it was in the value. A person can look
     return valid(name, new) is False and valid(name, old) is True
 
 
@@ -483,9 +527,13 @@ def blank(root, checker, values, new=None, again=(), work=None, narrow=frozenset
 
 
 def escaped(m):
-    """In JSON, a key can start in the middle of a sign such as \\n. This letter stays, or the file is not valid."""
-    before = m.string[max(0, m.start() - 9):m.start()]
-    return m.group()[:1] if (len(before) - len(before.rstrip(b"\\"))) % 2 and m.group()[:1] in b'nrtbf"/' else b""
+    """In JSON, a key can start in the middle of a sign such as \\n or \\u003d. The rest of this sign stays, or the file is not valid."""
+    before = m.string[max(0, m.start() - 12):m.start()]
+    at = before.rfind(b"\\")
+    if at < 0 or (len(before[:at + 1]) - len(before[:at + 1].rstrip(b"\\"))) % 2 == 0:
+        return b""
+    sign = re.match(rb"u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[nrtbf\"/]", before[at + 1:] + m.group()[:6])
+    return m.group()[:max(0, sign.end() - len(before[at + 1:]))] if sign else b""
 
 
 def blank_some(names, root, values, own_line, key):
@@ -501,18 +549,27 @@ def blank_some(names, root, values, own_line, key):
         near = () if digest in empty else finder.near(data)
         if not near:
             empty.add(digest)
+
+        def put(m, v):
+            text, at, string = m.group(), m.start(), m.string
+            before, behind = string[max(0, at - 1):at], string[at + len(v):at + len(v) + 1]
+            if before == behind and before in (b"'", b'"', b"`"):  # the value ends at its quote. What is behind it is code
+                return escaped(m) + table[v] + b"\n" * v.count(b"\n") + text[len(v):].replace(v, table[v])  # the number of lines stays
+            return escaped(m) + table[v] + b"\n" * text.count(b"\n")
         for v in sorted(near, key=len, reverse=True):
             if v in data:
                 short = len(v) < 8
                 pattern = (rb"(?<!\w)" if short else b"") + re.escape(v) + (rb"(?!\w)" if short else b"") + (b"" if b"\0" in v else more)
-                data, n = re.subn(pattern, lambda m, v=v: escaped(m) + table[v] + b"\n" * m.group().count(b"\n"), data)  # the line numbers stay
+                data, n = re.subn(pattern, lambda m, v=v: put(m, v), data)  # the line numbers stay
                 count += n
         if clean(rel) in own_line:
             lines = data.split(b"\n")
             for line, value in own_line[clean(rel)]:
                 v = value.encode("utf-8", "surrogatepass")
                 if line and line <= len(lines) and v in lines[line - 1]:
-                    lines[line - 1] = lines[line - 1].replace(v, mark_of(key, value).encode())
+                    mark = mark_of(key, value).encode()
+                    alone, n = re.subn(rb"(?<![\w])" + re.escape(v) + rb"(?![\w])", mark, lines[line - 1])  # not in a longer name
+                    lines[line - 1] = alone if n else lines[line - 1].replace(v, mark)
                     count += 1
             data = b"\n".join(lines)
         if data != old:
@@ -593,10 +650,15 @@ def left_some(names, root, values):
     return bad, closed
 
 
-def raw_names(root, place):
-    """The files of the copy with this name in a finding, before the names are hidden."""
-    place = place.removesuffix(" (old version)")
-    return [place] if (root / place).is_file() else []
+def files_at(names, place):
+    """The files that a place of a finding means. `names`: {the name as a finding writes it: [real names]}.
+    A place in an archive is b.zip!conf.py, and the history step adds " (old version)". But a file can really have such a name, so the full name comes first, and both can be meant."""
+    out = {*names.get(place, ()), *names.get(place.removesuffix(" (old version)"), ())}
+    at = place.removesuffix(" (old version)")
+    while not out and "!" in at:
+        at = at.rpartition("!")[0]
+        out = {*names.get(at, ())}
+    return out
 
 
 def real_names(root, checker, places):
@@ -629,7 +691,11 @@ def git(root, *args, seconds=600):
 
 
 def repository(root):
+    if (root / ".git").is_symlink() or (root / ".git").is_file():
+        (root / ".git").unlink()
     shutil.rmtree(root / ".git", ignore_errors=True)
+    if os.path.lexists(root / ".git"):
+        raise Incomplete("The old Git store of the copy could not be deleted.")
     git(root, "init", "-q", "-b", "main")
     git(root, "config", "user.name", "agent-safe")
     git(root, "config", "user.email", "agent-safe@localhost.invalid")
@@ -653,10 +719,34 @@ GIT_NAME = re.compile(r"(?i)^(?:\.git|git~\d+)[. ]*(?::.*)?$|(?:^|\\)(?:\.git|gi
 UNSEEN = re.compile("[" + rules.INVISIBLE + "]")
 
 
-def answer(project, folder, asks, bad):
-    """A person looked at the questions. `bad`: the numbers of the secrets and of the files that must go out of the copy. Returns (blanked files, files left out, list for bring-back)."""
+def untouched(root, known):
+    """Is each file of the copy as the tool made it? It uses our own list of hashes, not the Git store of the copy, because an agent can change that. No Git runs here."""
+    seen = set()
+    for folder, dirs, names in os.walk(root):
+        if folder == str(root):
+            dirs[:] = [d for d in dirs if d != ".git"]
+        for n in (*dirs, *names):
+            path = os.path.join(folder, n)
+            mode = os.lstat(path).st_mode
+            if stat.S_ISDIR(mode):
+                continue
+            name = os.path.relpath(path, root)
+            if folder == str(root) and n == ".git" or not stat.S_ISREG(mode) or name not in known:
+                return False
+            with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != known[name][1]:
+                    return False
+            seen.add(name)
+    return seen == set(known) and not (root / ".git").is_symlink()
+
+
+def answer(project, folder, asks, bad, known):
+    """A person looked at the questions. `bad`: the numbers of the secrets and of the files that must go out of the copy. `known`: our own list of the files.
+    Returns (blanked files, files left out, the new list)."""
     source, root = Checker(project), Path(folder)
-    if git(root, "status", "--porcelain").strip() or git(root, "rev-list", "--all", "--count").strip() != b"1":
+    if not bad:
+        return {}, set(), known  # nothing changes
+    if root.is_symlink() or not untouched(root, known):
         raise Incomplete("Somebody worked in this copy already, so the answer cannot change it. Make a new copy: the tool remembers your answer.")
     found = {n: review.value_at(source, folder, a) for n, a in enumerate(asks, 1) if n in bad and a["kind"] == "name"}
     if not all(found.values()):
@@ -664,17 +754,19 @@ def answer(project, folder, asks, bad):
     values = {f[0] for f in found.values()}
     source.value_of = {asks[n - 1]["id"]: f[0] for n, f in found.items()}
     source.found = dict.fromkeys(source.value_of, {})
-    source.lines_of = {asks[n - 1]["id"]: [(asks[n - 1]["file"], asks[n - 1]["line"])] for n in found}
+    source.lines_of = {asks[n - 1]["id"]: [(clean(asks[n - 1]["file"]), asks[n - 1]["line"])] for n in found}
     changed = blank(root, source, values) if values else {}
     out = set(left(root, values)[0]) if values else set()
     out |= {f for n, a in enumerate(asks, 1) if n in bad and a["kind"] == "file" for f in a["files"]}
+    if not out <= set(known):
+        raise Incomplete("A file of a question is not in the copy. Make a new copy.")
     remove(root, sorted(out))
-    if changed or out:
-        repository(root)
-        git(root, "add", "-A", "-f")
-        git(root, "commit", "-q", "--allow-empty", "--no-verify", "-m", "Clean copy, after the review of a person")
+    repository(root)  # it deletes the old store before Git starts
+    git(root, "add", "-A", "-f")
+    git(root, "commit", "-q", "--allow-empty", "--no-verify", "-m", "Clean copy, after the review of a person")
     rows = (row.split(b"\t", 1) for row in git(root, "ls-tree", "-r", "-z", "--full-tree", "HEAD").split(b"\0") if row)
-    return changed, out, {os.fsdecode(name): info.split()[2].decode() for info, name in rows}
+    listing = {os.fsdecode(name): info.split()[2].decode() for info, name in rows}
+    return changed, out, {n: known[n] if n not in changed else [oid, hashlib.sha256((root / n).read_bytes()).hexdigest()] for n, oid in listing.items()}
 
 
 def chosen(folders):
@@ -845,7 +937,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=(), 
                 path = root / name
                 if path.is_file() and name.lower().rpartition(".")[2] in CODE_ENDS:
                     new = path.read_bytes()
-                    if BARE.search(new) or valid(name, new) is False:
+                    if BARE.search(new) or valid(name, new) is not True:
                         old = source.git("cat-file", "blob", f"{commit}:{name}") if has_git else read_inside(source.root, name)[0]
                         if old is not None and is_broken(name, old, new):
                             out.append(name)
@@ -967,22 +1059,39 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=(), 
             learn(checker)
             new = fresh(checker)
             secret = [f for f in result["findings"] if f["blocks"] and f["kind"] != "risk" and not is_name(checker, f)]
-            place_of = lambda f: {n.removesuffix(" (old version)").partition("!")[0] for i in [i for i, listed in checker.listed.items() if listed == f["id"]] or [f["id"]] for n, _ in checker.lines_of.get(i, ())} \
-                | {n.removesuffix(" (old version)").partition("!")[0] for n, _ in checker.lines_of.get(f["id"], ())}  # noqa: E731
-            open_files = {n for f in secret for n in place_of(f)}
-            flagged = {n.removesuffix(" (old version)").partition("!")[0] for n in checker.flagged}
+            names_now = {}
+            for n in listing:
+                for form in {clean(n), clean(os.fsencode(n).decode("utf-8", "replace"))}:
+                    names_now.setdefault(form, []).append(n)
+
+            def files_of_finding(f, checker=checker, names_now=names_now):
+                """The files of a finding, and if there is a place that belongs to no file."""
+                ids = [i for i, listed in checker.listed.items() if listed == f["id"]] + [f["id"]]
+                places = [n for i in ids for n, _ in checker.lines_of.get(i, ())]
+                got = [files_at(names_now, n) for n in places]
+                return set().union(*got), not places or not all(got)
+            open_files = set()
+            for f in secret:
+                some, lost = files_of_finding(f)
+                if lost:
+                    raise Incomplete("The last check found a secret, but not its file. The copy was deleted.")
+                open_files |= some
+            flagged = set().union(*(files_at(names_now, n) for n in checker.flagged))
             for n, digest in checker.read_old.items():
                 passed.pop(n, None)
                 proved.pop(n, None)
-                risks.pop(clean(n), None)
-                if clean(n) not in open_files:
+                risks.pop(n, None)
+                if n not in open_files:
                     passed[n] = listing[n]
-                    if clean(n) not in flagged:
+                    if n not in flagged:
                         proved[n] = digest
             for f in result["findings"]:
                 if f["blocks"] and f["kind"] == "risk":
-                    for n in place_of(f):
-                        risks.setdefault(n, {})[f["id"]] = (shown(f["places"][0]["file"]), f["message"])
+                    some, lost = files_of_finding(f)
+                    if lost or not some:
+                        raise Incomplete("The last check found a dangerous file, but not its name. The copy was deleted. Look at the report for: " + f["message"])
+                    for n in some:
+                        risks.setdefault(n, {})[f["id"]] = f["message"]
                 if f["kind"] == "secret" and f["severity"] == "block" and not f["blocks"]:
                     decided.add(f["id"])
             rounds.append([int(full), len(checker.read_old), len(secret), len(new), 0, 0])
@@ -992,7 +1101,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=(), 
             # This check reads more than the first one, so it can find a new value. The value can be in other files too.
             values |= new
             late |= new
-            again = {n for p in {*checker.flagged, *open_files} for n in raw_names(root, p)}
+            again = {n for n in flagged | open_files if (root / n).is_file()}
             changed = wipe(checker, new, again)
             touched |= {*changed}
             rounds[-1][4] = len(changed)
@@ -1024,22 +1133,29 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=(), 
                 for fid, v in checker.value_of.items():  # the place that looks like a secret says more than the first one
                     kept.update({v: (file, line) for file, line in checker.lines_of.get(fid, ())[:1] if v in kept and line and (final / file).is_file()})
         asks, libraries = [], {}
+        own = {}  # the first place outside of a library that is not a normal use of the name: then it is a question
+        if stay:
+            for part in spread(work, texts_some, [n for n in listing if not packages.of(final, n)], final, stay):
+                for v, place in part.items():
+                    own[v] = min(own.get(v, place), place)
         for v, (file, line) in sorted(kept.items(), key=lambda x: x[1]):
             known, place = source.ident("secret", v), declared.get(v)
-            library = v in stay and place and packages.of(final, place[0])
+            library = v in stay and v not in own and place and packages.of(final, place[0])
+            file, line = own.get(v, (file, line)) if v in stay else (file, line)
             if library:
                 libraries[library] = libraries.get(library, 0) + 1
             elif answers.get(known) != "fine":
                 asks.append(dict(kind="name", id=known, file=file, line=line, size=len(v), declared=[*place] if place else None))
         groups = {}
         for name in sorted(listing):
-            for fid, (_, message) in risks.get(clean(name), {}).items():
+            for message in sorted(set(risks.get(name, {}).values())):
                 key = review.group(source, message, (final / name).read_bytes())
-                if answers.get(key) != "fine":
+                if answers.get(source.ident("fine", key, os.fsencode(name))) != "fine":  # one answer for each place
                     groups.setdefault(key, dict(kind="file", id=key, message=message, files=[]))["files"].append(name)
         asks += groups.values()
         blanked.pop(page, None)
-        return dict(asks=asks, libraries={shown(n): c for n, c in libraries.items()}, first=first, rounds=rounds, broken=[shown(n) for n in not_valid], guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=len(decided),
+        others = sorted({(shown(p["file"].removesuffix(" (old version)")), p.get("line") or 0) for c in seen for p in c.labels if p["rule"].startswith("generic") and (final / p["file"].removesuffix(" (old version)")).is_file()})
+        return dict(others=others, asks=asks, libraries={shown(n): c for n, c in libraries.items()}, first=first, rounds=rounds, broken=[shown(n) for n in not_valid], guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=len(decided),
                     dirty=[shown(n) for n in dirty], large=[shown(n) for n in large], not_copied=[shown(n) for n in not_copied],
                     history=[shown(n) for n in history], closed=[shown(n) for n in opaque], closed_stay=not leave_out, not_text=not_text,
                     nested=[] if has_git else [shown(clean(n)) for n in source.nested],

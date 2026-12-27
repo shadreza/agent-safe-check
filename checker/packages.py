@@ -21,7 +21,7 @@ def of(root, name):
     """The folder of the library, or None for the code of the project."""
     parts = name.split("/")
     for n, part in enumerate(parts[:-1]):
-        if advice.VENDOR.search(part + "/"):
+        if part == part.lower() and advice.VENDOR.search(part + "/"):  # src/Vendor is often own code
             more = 2 if part.lower().startswith("vendor") else 2 if n + 1 < len(parts) and parts[n + 1].startswith("@") else 1
             return "/".join(parts[:min(n + 1 + more, len(parts) - 1)])
     for n in range(1, len(parts)):  # the largest folder that looks like a library, below a folder for libraries

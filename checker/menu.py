@@ -393,7 +393,7 @@ def ask_all(screen, some, code):
             rows += [[], *([(clean(f), "2")] for f in c["files"][:6]), *([[(f"and {len(c['files']) - 6} more files", "2")]] if len(c["files"]) > 6 else [])]
         print("\n".join(screen.panel([*rows, []], f"QUESTION {n + 1} OF {len(some)}", "", "33")) + "\n")
         back = [option("back", "Go back one question", "Asks the last question again.")] if n else []
-        choice = choose(screen, [option("fine", c["fine"], "Goes to the next question.", short="it stays in the copy"), option("bad", c["bad"], "Changes only the copy. Your project keeps it.", short="not sure? Then choose this"), *back], "q: stop, and keep the questions")
+        choice = choose(screen, [option("fine", c["fine"], "Goes to the next question.", short="it stays in the copy"), option("bad", c["bad"], "Changes only the copy. Your project keeps it.", short="not sure? Then choose this"), *back], "q: stop, and keep the questions", start=1)
         print()
         if choice is None:
             return None

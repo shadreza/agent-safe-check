@@ -180,7 +180,9 @@ class Quick(test_checker.Case):
 
     def test_starter_of_the_lock_refuses_the_same_names(self):  # H2
         text = (ROOT / "tools/vault-run.py").read_text()
-        self.assertEqual(re.search(r'DANGEROUS = re.compile\(r"(.*)"\)', text).group(1), moveout.DANGEROUS.pattern)
+        self.assertEqual(re.search(r'DANGEROUS = re.compile\(r"(.*)", re.I\)', text).group(1), moveout.DANGEROUS.pattern)
+        for name in ("https_proxy", "npm_config_script_shell", "JDK_JAVA_OPTIONS", "LD_PRELOAD"):  # run 17, H18
+            self.assertTrue(moveout.DANGEROUS.match(name), name)
 
     def test_menu_says_what_is_left(self):  # H3
         value = key(40)

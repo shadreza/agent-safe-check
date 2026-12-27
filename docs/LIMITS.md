@@ -46,7 +46,7 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 16. `bring-back` compares files with up to 60,000 lines.
 
 17. A value that is easy to guess can be found with a mark: somebody writes many guesses in the project, and the next copy marks the right one. A random key is safe. So do not take a list of words or numbers back from an agent.
-18. In `.env`, a name of a setting, a user name, and a value with a public name such as `SITE_KEY` stay in the copy.
+18. In `.env`, a name of a setting, a user name, and a value that is a simple word or a small number stay in the copy.
 19. `bring-back` keeps the old files, but `kill -9` or a full disk in the middle can leave a part of the work. Then take the old files from the folder beside the project.
 20. In `.env`, the address of a database keeps its host, its user and the name of the database. A mark shows if the value had 32 characters or more.
 21. The list of files that a mark broke is not complete. The tool parses JSON, TOML and Python only. In PHP, JavaScript and similar code it only looks for a mark without quotes. It starts no program.
@@ -55,7 +55,7 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 24. `move-out` gives each variable the full value. If a variable is missing, PHP gets `false` and Node gets `undefined`. Python, shell and Docker Compose stop with an error.
 25. `move-out` cannot know if a JavaScript file goes to the browser. It looks at the folder and the code. Look at each changed `.js` file.
 26. A program that runs as your user can write a false memory of the last check. Then `report` does not read a file that has a secret. If you do not trust the computer, use `--fresh`. `check` for programs and pipelines never uses the memory, and the last check of a clean copy does not use it.
-27. A name that a library declares is not a question. If somebody used the name of a public class as a password, it stays in the copy.
+27. A name that a library declares is not a question, if your own code uses it only as a name. In your own documents, comments, settings and texts in quotes, it is a question.
 28. The page of a review has a lock that we built from the parts of Python and the browser (PBKDF2 and HMAC). A short or known password does not protect it.
 
 ## What it does not do

@@ -23,7 +23,7 @@ from .core import MAX_FILE, Checker, Incomplete, clean, home
 
 BROWSER_FOLDER = re.compile(r"(^|/)(webroot|public|static|assets|www|htdocs|dist|client|frontend|browser)/", re.I)
 BROWSER_CODE = re.compile(r"\b(?:document|window)\s*[.\[]|\bjQuery\b|(?<![\w$])\$\s*\(|\bfrom\s+['\"]react", re.I)
-DANGEROUS = re.compile(r"(?:LD_|DYLD_|PYTHON|NODE_|NPM_|PHP_|PHPRC|GIT_|BASH|PERL|RUBY|JAVA_TOOL|_JAVA|GCONV|MALLOC|SSH_|SUDO|DOCKER_|COMPOSE_|AGENT_SAFE)|(?:PATH|HOME|USER|SHELL|IFS|ENV|TERM|LANG|TMPDIR|EDITOR|PAGER|BROWSER|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|CDPATH|PS4)$")
+DANGEROUS = re.compile(r"(?:LD_|JDK_|OPENSSL|GEM_|PIP_|CLASSPATH|GLIBC|UV_|CARGO_|DYLD_|PYTHON|NODE_|NPM_|PHP_|PHPRC|GIT_|BASH|PERL|RUBY|JAVA_TOOL|_JAVA|GCONV|MALLOC|SSH_|SUDO|DOCKER_|COMPOSE_|AGENT_SAFE)|(?:PATH|HOME|USER|SHELL|IFS|ENV|TERM|LANG|TMPDIR|EDITOR|PAGER|BROWSER|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|CDPATH|PS4)$", re.I)
 TELLING = re.compile(judge.PASSWORD_WORD + "|" + judge.KEY_WORD + "|" + judge.ACCESS_WORD + "|pass|pwd|token|secret|key|salt|webhook|dsn", re.I)
 COMPOSE = re.compile(r"(^|/)(?:docker-)?compose[\w.-]*\.ya?ml$", re.I)
 SAMPLE = re.compile(r"\.(?:example|sample|dist|template|tpl)$", re.I)
