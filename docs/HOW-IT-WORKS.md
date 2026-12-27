@@ -48,6 +48,7 @@ A `.env` file with public values only does not block. The tool reads each line, 
 2. **If a part did not run, the answer is NOT KNOWN.** It is never "clean".
 3. **Never show or save a value.** Values stay in memory only.
 4. **Never send anything out.** On Linux, the system closes the network for the tool and the scanner before the check starts.
+   Only `agent-safe fix` keeps a connection, to the browser on the same computer. It does not read the files of the project. The copy runs in a different program, with the network closed.
 5. **Only a person can close a finding.** Decisions are outside the project, so a project cannot approve itself.
 
 ## The code
@@ -61,6 +62,7 @@ A `.env` file with public values only does not block. The tool reads each line, 
 | `checker/rules.py` | Secret file names, dangerous files, hidden orders |
 | `checker/scanner.toml` | Our settings for the scanner |
 | `checker/cleancopy.py` | The clean copy |
+| `checker/fixpage.py` | The page with the Fix button: a small server on this computer only |
 | `checker/advice.py` | The text of the resolutions |
 | `checker/report.py` | The page and the table |
 | `checker/live.py` | The live view, and the record of the steps |

@@ -109,7 +109,7 @@ GROUPS = {
         "Look at the certain ones. If a real key is there, cancel it, and find out why the build has it.",
         [Option("Delete the build folder before the agent starts, and repair the build", "For example: cargo clean, or delete dist. Then change the build so that the program reads the key when it starts, not when it is built.",
                 "The key is not in the result, and also not in the published program.", "The next build needs more time."),
-         Option("Give the agent a clean copy", "Run agent-safe clean-copy PROJECT. The copy has only the files that Git has, so no build folder.",
+         Option("Give the agent a clean copy", "Run agent-safe clean-copy PROJECT. If the project uses Git, the copy has only the files that Git has, so no build folder.",
                 "Quick, and the project does not change.", "A real key in a published build stays there. You must still cancel it."),
          Option("Record one decision", "If a person looked, and all are false.", "Quick.", "A new build can need a new decision.")]),
     "vendor": Group(

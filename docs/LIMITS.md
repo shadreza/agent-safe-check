@@ -33,6 +33,8 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 6. Folders such as `node_modules` and `venv`, if Git does not track them. The report names them.
 7. Commits that no branch, tag or reflog has. GitHub can still have them.
 
+8. A clean copy of a folder without Git: the old history of a repository inside this folder is not read. This history does not go into the copy.
+
 ## What it does not do
 
 1. **It does not test if a key works.** A test sends the key out. The owner tests or cancels it at the provider.

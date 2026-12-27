@@ -45,7 +45,7 @@ This tool finds "secrets" in its own tests and tools. They are examples and temp
 
 1. Change `VERSION`, and write the changes in `CHANGELOG.md`.
 2. Run all tests on Linux and macOS.
-3. Merge, then make a signed tag: `git tag -s v0.10.0 -m v0.10.0`. Git must know your signing key.
+3. Merge, then make a signed tag: `git tag -s v0.11.0 -m v0.11.0`. Git must know your signing key.
 4. Tell the teams. The pull request check of a project uses a fixed commit, so each team changes it on purpose.
 
 ## License of your change

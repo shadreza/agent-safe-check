@@ -166,7 +166,10 @@ def main(screen=None):
                     continue
                 print()
                 start([choice, folder])
-            input("\n  Enter: go back to the menu ")
+            if choice == "report" and input("\n  Enter: go back to the menu. f, then Enter: open the report with the Fix button ").strip().lower() == "f":
+                start(["fix", folder])
+            if choice != "report":
+                input("\n  Enter: go back to the menu ")
             screen.title(doctor.VERSION)
     except (EOFError, KeyboardInterrupt):
         print()

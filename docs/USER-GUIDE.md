@@ -9,6 +9,7 @@
 | A menu, and no commands to learn | `agent-safe` |
 | The answer: can an AI agent use this project? | `agent-safe report PROJECT` |
 | A copy for the agent, because you cannot repair everything today | `agent-safe clean-copy PROJECT` |
+| The report in the browser, with a button that makes this copy | `agent-safe fix PROJECT` |
 | To close a finding, after you looked at it | `agent-safe decide PROJECT ID ...` |
 | To stop new secrets before each commit | `agent-safe install-hook PROJECT` |
 | To examine the tool itself | `agent-safe doctor` |
@@ -96,12 +97,25 @@ agent-safe clean-copy PROJECT                 # makes PROJECT-clean beside the p
 agent-safe clean-copy PROJECT --out FOLDER --ref BRANCH
 ```
 
-- The copy has the committed files only. It has no Git history and no secret files.
+- The copy has the committed files only. It has no old Git history and no secret files.
+- A project without Git: the copy has the files as they are now. Folders such as `node_modules` stay out, so install the packages again.
 - Each found secret is `REDACTED`. The command shows these files, because their code can need a change.
-- If a secret is still there at the end, the tool deletes the copy.
+- If a secret is still there at the end, the tool deletes the copy. With `--leave-out`, it leaves out only the file with this secret, and names it.
 - A value with a decision of a person stays in the copy. The command shows how many.
 
 **The old keys still work.** The copy does not cancel them.
+
+### The Fix button
+
+```sh
+agent-safe fix PROJECT               # opens the last report of this project
+agent-safe fix PROJECT --page FILE   # opens a report that you saved in a different place
+```
+
+Click **Fix**. The tool makes a new copy beside the project, with `--leave-out`, and shows the result on the page. It never writes over an older copy.
+The saved page has no button, because it has no script and cannot start a program. So keep the terminal open, and press Ctrl-C at the end.
+
+### Bring the work back
 
 To bring the work back, make a patch in the copy. Read it, then apply it in the project:
 
@@ -113,6 +127,7 @@ cd ../PROJECT
 git apply --reject ../work.patch
 ```
 
+If the project does not use Git, `git apply` works too. A file that was left out is not in the patch.
 If a change is beside a `REDACTED` text, Git cannot apply it. It writes that part to a file with the ending `.rej`. Do this part by hand, then delete the file.
 
 ## 6. Stop new secrets before each commit
@@ -129,6 +144,7 @@ Now Git checks the staged files before each commit. A person can skip this check
 |---|---|
 | `agent-safe report PROJECT` | Full check, with a report |
 | `agent-safe clean-copy PROJECT` | A copy for an AI agent |
+| `agent-safe fix PROJECT` | The last report in the browser, with a button for the copy |
 | `agent-safe check PROJECT --at join` | Full check, in the terminal |
 | `agent-safe check PROJECT --at room` | The current files only, without the history |
 | `agent-safe check PROJECT --at commit` | The staged files |

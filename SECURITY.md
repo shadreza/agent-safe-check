@@ -25,6 +25,7 @@ A hacked tool is worse than no tool. Think of the seal on a medicine bottle: if 
 | Somebody changes the code of the tool | The live view, the report and `doctor` compare each file with `SHA256SUMS` |
 | A bad Python package on your computer | Python loads its own library and our folder only. We use no outside package |
 | The tool or the scanner sends your keys out | On Linux, the system closes the network for both before the check. The screen shows it |
+| A website or a different user presses the Fix button | The page answers on 127.0.0.1 only, its address works one time, and each click needs a cookie and our own page. The button has no input |
 | A bad GitHub Action | Each action has a fixed commit ID, not a name that can move |
 
 **Examine the tool without our code:**

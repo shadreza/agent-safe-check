@@ -1,5 +1,14 @@
 # Changes
 
+## 0.11.0, 2026-12-27
+
+- **The report shows each place and each row.** Before, it showed 4 places and "and 43 more places". Long lists are now in a part of the page that scrolls.
+- **A Fix button:** `agent-safe fix PROJECT` opens the last report in the browser. The button makes a clean copy beside the project, and the page shows the result. The menu has it too, after a check.
+- **`clean-copy` works for a project without Git.** It copies the files as they are now, without folders such as `node_modules`. Before, it stopped.
+- **`clean-copy --leave-out`:** a file that cannot be cleaned, such as an archive with a key, is left out and named. Without it, there is no copy, as before. The Fix button uses it.
+- **Much faster for large projects:** the search for many values in many files reads each file one time.
+- `clean-copy` names all files that it changed or left out. Before, it stopped after 50 and 30 names with no message.
+
 ## 0.10.0, 2026-12-26
 
 - **A live view.** You see each step, real counts, and what was found until now. If a part gives no count, the screen says so. It never shows a name from the project.

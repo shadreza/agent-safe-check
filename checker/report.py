@@ -109,11 +109,14 @@ p{margin:.4rem 0;max-width:46rem}.soft{color:var(--soft)}.answer{margin:1.25rem 
 .counts{display:flex;flex-wrap:wrap;gap:.5rem 2.25rem;margin:0;padding:0;list-style:none}.counts b{font-size:1.5rem;font-variant-numeric:tabular-nums;margin-right:.4rem}
 section.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1.4rem;margin:1.1rem 0}
 .first{margin:.9rem 0;padding:.7rem .9rem;background:var(--askbg);border-radius:6px;max-width:none}
-.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.6rem 0}th,td{text-align:left;vertical-align:top;padding:.5rem .8rem .5rem 0;border-top:1px solid var(--line)}th{color:var(--soft);font-weight:500;border-top:0}
+.scroll{overflow:auto;max-height:36rem}.places{overflow:auto;max-height:13rem;margin:.3rem 0;padding:.4rem .6rem;border:1px solid var(--line);border-radius:6px}
+.scroll th{position:sticky;top:0;background:var(--bg)}.card .scroll th{background:var(--card)}
+.fixnow{background:var(--card);border:2px solid var(--yes);border-radius:10px;padding:1.2rem 1.4rem;margin:1.5rem 0}.fixnow button{font:inherit;font-weight:600;padding:.6rem 1.2rem;border:0;border-radius:6px;background:var(--yes);color:var(--bg);cursor:pointer}
+table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.6rem 0}th,td{text-align:left;vertical-align:top;padding:.5rem .8rem .5rem 0;border-top:1px solid var(--line)}th{color:var(--soft);font-weight:500;border-top:0}
 code{font:.88em ui-monospace,monospace;overflow-wrap:anywhere}ol.fix{padding:0;margin:.8rem 0 0;list-style:none}ol.fix li{padding:.8rem 0;border-top:1px solid var(--line)}ol.fix p{margin:.2rem 0}
 .best{font-size:.8rem;font-weight:600;color:var(--yes);background:var(--yesbg);padding:.12rem .5rem;border-radius:4px;margin-left:.5rem;white-space:nowrap}
 details summary{cursor:pointer;color:var(--soft)}h4{margin:1.3rem 0 0;font-size:.95rem}
-@media print{body{background:#fff}section.card{break-inside:avoid}}
+@media print{body{background:#fff}.scroll,.places{max-height:none;overflow:visible}section.card{break-inside:avoid}}
 """
 
 
@@ -137,9 +140,15 @@ def bundles(findings):
             yield from ((None, [f]) for f in same)
 
 
+def box(lines):
+    """All lines, in a part of the page that scrolls. A person can also move in it with the keyboard."""
+    return f"<div class=places tabindex=0>{'<br>'.join(lines)}</div>"
+
+
 def places_of(f):
-    more = len(f["places"]) - 4
-    return "<br>".join(where(p) for p in f["places"][:4]) + (f"<br><span class=soft>and {more} more places</span>" if more > 0 else "")
+    """Each place. Nothing is left out."""
+    lines = [where(p) for p in f["places"]]
+    return "<br>".join(lines) if len(lines) <= 4 else f"<span class=soft>{len(lines):,} places</span>" + box(lines)
 
 
 def table(findings, short=False):
@@ -149,7 +158,7 @@ def table(findings, short=False):
         return f"<tr><td>{places_of(f)}</td><td>{escape(advice.name_of(f['rule']))}{value}</td>{sure}<td><code>{f['id']}</code></td></tr>"
 
     def many(folder, same):
-        inside = "".join(f"<br>{places_of(f)} <code>{escape(f.get('mask', ''))}</code> <span class=soft>{f['id']}</span>" for f in same)
+        inside = box(f"{where(p)} <code>{escape(f.get('mask', ''))}</code> <span class=soft>{f['id']}</span>" for f in same for p in f["places"])
         sure = "" if short else "<td class=t-no>Certain</td>" if same[0]["sure"] else "<td class=t-ask>Possible</td>"
         return (f"<tr><td><code>{escape(folder or '(top folder)')}</code><details><summary>{len(same)} findings of this type</summary>{inside}</details></td>"
                 f"<td>{escape(advice.name_of(same[0]['rule']))}</td>{sure}<td class=soft>in the list</td></tr>")
@@ -157,8 +166,7 @@ def table(findings, short=False):
     def page(some):
         head = "<tr><th>Place</th><th>Type and mask</th>" + ("" if short else "<th>How sure</th>") + "<th>ID</th></tr>"
         lines = [many(folder, same) if len(same) > 1 else row(same[0]) for folder, same in bundles(some)]
-        shown = f"<div class=scroll><table>{head}{''.join(lines[:12])}</table></div>"
-        return shown + (f"<details><summary>{len(lines) - 12} more rows</summary><div class=scroll><table>{head}{''.join(lines[12:])}</table></div></details>" if len(lines) > 12 else "")
+        return f"<div class=scroll tabindex=0><table>{head}{''.join(lines)}</table></div>"
     sure, possible = [f for f in findings if f["sure"]], [f for f in findings if not f["sure"]]
     if short or not (sure and len(possible) > 3):
         return page(sure + possible)
@@ -174,6 +182,18 @@ def decision(findings):
             + " ".join(ids) + " --status false-positive --owner NAME --reason \"...\"</code></p></details>")
 
 
+FIX_START, FIX_END = "<section class=fixnow>", "</section>"
+FIX_TEXT = ("<h3>Work with an AI agent today</h3><p>Make a clean copy beside the project. Each secret that the tool found is replaced with <code>REDACTED</code>. "
+            "Secret files, and files that cannot be cleaned, are left out. The copy is a new Git repository without the old history. Your project does not change.</p>"
+            "<p><b>The old keys still work.</b> You must also cancel them.</p>")
+
+
+def fix():
+    """The page has no script, so it cannot start a program. "agent-safe fix" shows the same page with a button in this place."""
+    return (f"{FIX_START}{FIX_TEXT}<p>For a page with a <b>Fix</b> button: <code>agent-safe fix PROJECT</code>. If this page is not in <code>~/agent-safe-reports</code>, add <code>--page FILE</code>.</p>"
+            f"<p>Without the button: <code>agent-safe clean-copy PROJECT --leave-out</code></p>{FIX_END}")
+
+
 def html(r):
     e = escape
     c = r["counts"]
@@ -182,6 +202,8 @@ def html(r):
 <h1>AI safety report: {e(r['project'])}</h1><p class=soft>{r['date']}, agent-safe {doctor.VERSION}. This report has no secret values. A long key has a mask, such as as...sf. A password is always hidden.</p>
 <div class="answer {r['answer']}">Can an AI agent use this project?<strong>{e(r['answer_text'])}</strong><p>{e(r['reason'])}</p></div>
 <ul class=counts><li><b>{c['sure']}</b>certain issues</li><li><b>{c['possible']}</b>possible issues</li><li><b>{c['decided']}</b>decided by a person</li><li><b>{c['notes']}</b>notes</li></ul>"""]
+    if r["groups"]:
+        out.append(fix())
     if r["problems"]:
         out.append("<h2>Not checked</h2><ul>" + "".join(f"<li>{e(p)}</li>" for p in r["problems"]) + "</ul>")
     out.append("<h2>How to get to YES</h2>")
@@ -209,7 +231,7 @@ def html(r):
     if r.get("work"):
         out.append(proof(r))
     out.append("<h2>Limits of this report</h2><ul>" + "".join(f"<li>{e(x)}</li>" for x in r["limits"])
-               + (f"<li>Not read, except files in Git: {e(', '.join(r['not_read'][:8]))}{' and more' if len(r['not_read']) > 8 else ''}.</li>" if r["not_read"] else "")
+               + (f"<li>Not read, except files in Git: {e(', '.join(r['not_read'])) + '.' if len(r['not_read']) <= 8 else box(map(e, r['not_read']))}</li>" if r["not_read"] else "")
                + (f"<li><details><summary>{len(r['labels'])} texts were put aside, because they are labels or placeholders. Look at the places</summary>"
-                  + "<br>".join(where(p) for p in r["labels"][:300]) + ("<br>and more" if len(r["labels"]) > 300 else "") + "</details></li>" if r["labels"] else "") + "</ul></main></body></html>\n")
+                  + box(map(where, r["labels"])) + "</details></li>" if r["labels"] else "") + "</ul></main></body></html>\n")
     return "".join(out)

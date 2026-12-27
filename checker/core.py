@@ -972,7 +972,7 @@ class Checker:
             places = [p for f in fids for p in self.found.pop(f)["places"]]
             self.listed.update(dict.fromkeys(fids, new))
             text = f"This {'build folder' if folder else 'file'} has {'' if folder else 'a list of '}{len(fids):,} random texts. A person must examine {'them' if folder else 'it'} one time."
-            for place in places[:200] if folder else places[:1]:
+            for place in places if folder else places[:1]:
                 self.add(new, "secret", "random-list", "block", text, place, False)
             if folder:
                 self.found[new]["build"] = True
@@ -989,7 +989,7 @@ class Checker:
                 continue
             new = self.ident("large-list", folder, *sorted(fids))
             places = [self.found.pop(f)["places"][0] for f in fids]
-            for place in sorted(places, key=lambda p: p["file"])[:200]:
+            for place in sorted(places, key=lambda p: p["file"]):
                 self.add(new, "risk", "large-file-not-read", "block",
                          f"This folder has {len(fids):,} files that are larger than 100 MB, so the checker did not read them.", place)
 

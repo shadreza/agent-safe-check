@@ -77,8 +77,14 @@ Make a copy for the agent. Think of a photocopy with black bars on the secrets.
 agent-safe clean-copy PROJECT    # makes PROJECT-clean beside the project
 ```
 
-The copy has no Git history and no secret files. Each secret that the tool found is blanked. Give the agent the copy, not the project.
+It also works for a folder without Git. The copy has no old Git history and no secret files. Each secret that the tool found is blanked. Give the agent the copy, not the project.
 **The old keys still work, so cancel them also.**
+
+Do you prefer a button? This opens the last report in your browser, with a **Fix** button that makes the copy:
+
+```sh
+agent-safe fix PROJECT
+```
 
 ### Try it first with a practice project
 

@@ -27,6 +27,9 @@ STEPS = {  # key: (title, what it does)
 }
 
 
+STAGE = "STAGE "
+
+
 class Work:
     """Records the work. It shows nothing."""
 
@@ -87,6 +90,13 @@ class Work:
     def summary(self):
         return [dict(step=STEPS[s["key"]][0], what=STEPS[s["key"]][1], count=s["count"], unit=s["unit"], seconds=round(s["seconds"], 1), complete=s["ok"], ran=True) for s in self.done] \
             + [dict(step=STEPS[k][0], what=STEPS[k][1], count=0, unit="", seconds=0.0, complete=False, ran=False) for k in self.plan if k not in {s["key"] for s in self.done}]
+
+
+class Stages(Work):
+    """Prints the name of each stage, for the page with the button. The names are our own words."""
+
+    def stage(self, text):
+        print(f"{STAGE}{text}", flush=True)
 
 
 def number(n):

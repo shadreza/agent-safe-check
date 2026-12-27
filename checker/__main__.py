@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import cleancopy, doctor, integrity, live, menu, readers, report
+from . import cleancopy, doctor, fixpage, integrity, live, menu, readers, report
 from .core import HOOK, Checker, Incomplete
 
 EXIT = {"clean": 0, "blocked": 1, "incomplete": 2}
@@ -17,6 +17,7 @@ EXIT = {"clean": 0, "blocked": 1, "incomplete": 2}
 HELP = """which command do I need?
   You want a menu                              agent-safe
   You are a person, and you want the answer    agent-safe report PROJECT
+  You want the report with a Fix button        agent-safe fix PROJECT
   You cannot repair everything today           agent-safe clean-copy PROJECT
   A finding is wrong, or its key is cancelled  agent-safe decide PROJECT ID ...
   Stop new secrets before each commit          agent-safe install-hook PROJECT
@@ -39,7 +40,7 @@ def begin(a, big=True):
     for name in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # a closed terminal must not leave a part of the work on the disk
         signal.signal(name, stop)
     if a.plain or getattr(a, "json", False) or not live.is_terminal(sys.stderr):
-        work = live.Work()
+        work = live.Stages() if getattr(a, "stages", False) else live.Work()
         work.readers = readers.start() if big else None
         return work
     many = readers.start() if big else None  # before the screen starts its thread
@@ -89,13 +90,16 @@ def save(path, text):
 
 
 def copy(a, work):
-    r = cleancopy.make(a.project, a.out, a.ref, work)
+    r = cleancopy.make(a.project, a.out, a.ref, work, a.leave_out)
     work.close()
-    print(f"Clean copy of {r['commit']}: {r['folder']}")
-    print(f"  Left out: {len(r['left_out'])} secret files" + "".join(f"\n    {n}" for n in r["left_out"][:30]))
+    print(f"Clean copy of {r['commit'] or 'the files on the disk'}: {r['folder']}")
+    print(f"  Left out: {len(r['left_out'])} secret files" + "".join(f"\n    {n}" for n in r["left_out"]))
+    for names, what in ((r["dirty"], "files that cannot be cleaned"), (r["large"], "files larger than 100 MB. The tool cannot read them"), (r["not_copied"], "folders with packages. Install them again in the copy")):
+        if names:
+            print(f"  Left out: {len(names)} {what}" + "".join(f"\n    {n}" for n in names))
     if r["skipped"]:
         print(f"  Left out: {r['skipped']} links or submodules")
-    print(f"  Blanked: {sum(r['blanked'].values())} values. Examine these files, because the code can need a change:" + "".join(f"\n    {n} ({c})" for n, c in sorted(r["blanked"].items())[:50]))
+    print(f"  Blanked: {sum(r['blanked'].values())} values. Examine these files, because the code can need a change:" + "".join(f"\n    {n} ({c})" for n, c in sorted(r["blanked"].items())))
     if r["decided"]:
         print(f"  Not blanked: {r['decided']} values, because a person decided about them")
     print("  The keys still work. Cancel them at the provider.")
@@ -127,6 +131,12 @@ def main():
     y.add_argument("project")
     y.add_argument("--out", help="the new folder. Default: PROJECT-clean beside the project")
     y.add_argument("--ref", default="HEAD", help="the branch or commit to copy. Default: HEAD")
+    y.add_argument("--leave-out", action="store_true", help="if a file cannot be cleaned, leave it out of the copy. Without this, there is no copy")
+    y.add_argument("--stages", action="store_true", help=argparse.SUPPRESS)  # for the page with the button
+    x = sub.add_parser("fix", help="open the last report in the browser, with a button that makes a clean copy")
+    x.add_argument("project")
+    x.add_argument("--page", help="the report, if it is not in ~/agent-safe-reports")
+    x.add_argument("--no-browser", action="store_true", help="only print the address")
     s = sub.add_parser("snapshot", help="record the run-later files before an agent starts")
     s.add_argument("project")
     d = sub.add_parser("decide", help="record a person's decision about one finding")
@@ -160,6 +170,8 @@ def main():
         if a.cmd == "clean-copy":
             return copy(a, work)
         checker = Checker(a.project, getattr(a, "name", None), work=work)
+        if a.cmd == "fix":
+            return fixpage.main(checker, a.page, not a.no_browser)
         if a.cmd == "check":
             result = checker.run(a.at, a.base)
             work.close()
@@ -203,6 +215,8 @@ def main():
                 else:
                     print(f"Can an AI agent use this project? {data['answer_text']}\n{c['sure']} certain issues, {c['possible']} possible issues.")
                 print(f"Report: {checker.safe_name(str(out))}")
+                if data["groups"]:
+                    print("Fix:    agent-safe fix PROJECT" + (" --page FILE" if a.out else "") + " opens this report with a button that makes a clean copy")
                 if a.csv:
                     print(f"Table:  {checker.safe_name(str(out.with_suffix('.csv')))}")
             return EXIT[result["verdict"]]
