@@ -758,39 +758,68 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
         if not leave_out:
             opaque.extend(closed)
         drop({*changed, *bad}, closed)
-        for turn in range(ROUNDS):
-            work.stage("4. Check the finished copy again" + (f". Round {turn + 1}" if turn else ""))
+        # A last check that finds something is repeated with only the files that changed, until it finds nothing. Then comes a new check of the full copy.
+        # Only a check of the full copy, with nothing found, can end this loop.
+        todo, late, touched, rounds = None, set(), set(), []
+        for turn in range(2 * ROUNDS):
+            if todo is None and (late or touched):
+                bad, _ = search(late, touched)
+                late, touched = set(), set()
+                drop({*bad})
+            full = todo is None
+            work.stage("4. Check the finished copy again" + (f". Round {turn + 1}" if turn else "") if full else f"4. Round {turn + 1}: check {len(todo):,} files that changed or had a finding")
             work.doing("Write the guide for the agent")
             guide()
             work.doing("Save the copy as a new Git repository")
             repository(root)
-            git(root, "add", "-A", "-f")
+            if full:
+                git(root, "add", "-A", "-f")
+            else:
+                todo.add(page)
+                (hidden / "names").write_bytes(b"\0".join(os.fsencode(n) for n in sorted(todo)))
+                git(root, "--literal-pathspecs", "add", "-f", "--pathspec-from-file=" + str(hidden / "names"), "--pathspec-file-nul")
             git(root, "commit", "-q", "--allow-empty", "--no-verify", "-m", f"Clean copy of commit {commit}" if has_git else "Clean copy of a folder without Git")
-            checker, result = check("join")
+            checker, result = check("join", only=todo)
             work.doing("Look at the result of the last check")
             seen.append(checker)
             not_text = checker.not_text
             learn(checker)
             flagged = {n.removesuffix(" (old version)").partition("!")[0] for n in checker.flagged}
-            proved = {n: h for n, h in checker.read_old.items() if clean(n) not in flagged}
+            proved = {n: h for n, h in {**proved, **checker.read_old}.items() if clean(n) not in flagged}
             new = fresh(checker)
             secret = [f for f in result["findings"] if f["blocks"] and f["kind"] != "risk" and not is_name(checker, f)]
+            rounds.append([int(full), len(checker.read_old), len(secret), len(new), 0, 0])
             if not secret and not new:
-                break
+                if full:
+                    break
+                todo = None
+                continue
             # This check reads more than the first one, so it can find a new value. The value can be in other files too.
             values |= new
-            changed = wipe(checker, new, {n for p in checker.flagged for n in raw_names(root, p)})
-            bad, _ = search(new, changed)
-            if changed or bad:
-                drop({*bad})
+            late |= new
+            again = {n for p in checker.flagged for n in raw_names(root, p)}
+            changed = wipe(checker, new, again)
+            touched |= {*changed}
+            rounds[-1][4] = len(changed)
+            todo = {*changed, *again} if changed else None
+            if changed:
                 continue
             if not secret:
-                break
+                if not full:
+                    continue
+                bad, _ = search(late, touched)
+                late, touched = set(), set()
+                if not bad:
+                    break
+                drop({*bad})
+                continue
             found = {p["file"] for f in secret for p in f["places"]}
             places = {p: real_names(root, checker, p) for p in found}
             if not leave_out or not all(places.values()):
                 raise Incomplete("A secret is still in the copy, so the copy was deleted. Look at: " + ", ".join(sorted(map(shown, found))[:5]))
-            drop({n for names in places.values() for n in names})
+            gone = {n for names in places.values() for n in names}
+            rounds[-1][5] = len(gone)
+            drop(gone)
         else:
             raise Incomplete("A secret is still in the copy, so the copy was deleted.")
         work.doing("Write the lists for the result")
@@ -809,7 +838,7 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=()):
             for fid, v in checker.value_of.items():  # the place that looks like a secret says more than the first one
                 kept.update({v: (file, line) for file, line in checker.lines_of.get(fid, ())[:1] if v in kept and line and (final / file).is_file()})
         decided = sum(1 for f in result["findings"] if f["kind"] == "secret" and f["severity"] == "block" and not f["blocks"])
-        return dict(first=first, guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=decided,
+        return dict(first=first, rounds=rounds, guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=decided,
                     dirty=[shown(n) for n in dirty], large=[shown(n) for n in large], not_copied=[shown(n) for n in not_copied],
                     history=[shown(n) for n in history], closed=[shown(n) for n in opaque], closed_stay=not leave_out, not_text=not_text,
                     nested=[] if has_git else [shown(clean(n)) for n in source.nested],

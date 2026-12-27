@@ -129,7 +129,7 @@ def copy(a, work):
         for s in work.done:
             row = steps.setdefault(s["key"], [s["key"], 0, 0, 0])
             row[1:] = [row[1] + 1, row[2] + s["count"], round(row[3] + s["seconds"], 1)]
-        flow.remember(checker, copies=dict(list(copies.items())[-20:]), copy=dict(parts=parts, steps=list(steps.values()), version=doctor.VERSION, back=True, time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
+        flow.remember(checker, copies=dict(list(copies.items())[-20:]), copy=dict(parts=parts, steps=list(steps.values()), rounds=r["rounds"], version=doctor.VERSION, back=True, time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
     work.finish()
     work.close()
 

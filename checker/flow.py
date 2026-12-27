@@ -115,6 +115,10 @@ def show_times(checker):
         for row in rows:
             if isinstance(row, list) and len(row) == 4 and row[0] in live.STEPS and all(map(good, row[1:])):
                 out.append(f"  {live.STEPS[row[0]][0]:<34}{live.clock(row[3]):>8}   {row[1]} times" + (f", {row[2]:,} things" if row[2] else ""))
+        rounds = d.get("rounds")
+        for n, row in enumerate(rounds if isinstance(rounds, list) else [], 1):
+            if isinstance(row, list) and len(row) == 6 and all(map(good, row)):
+                out.append(f"  last check {n}, {'full copy' if row[0] else 'changed files only'}: {row[1]:,} files, {row[2]:,} findings, {row[3]:,} new values, {row[4]:,} files repaired, {row[5]:,} files left out")
     return out or ["There is no check of this project yet."]
 
 

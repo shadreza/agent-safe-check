@@ -1,12 +1,14 @@
 """Break tests for names in code that look like a secret, for the quick search, and for the lists of a clean copy. Every value is fake."""
+import io
 import os
 import secrets
 import shutil
 import time
+import zipfile
 from pathlib import Path
 from unittest import mock
 
-from checker import cleancopy, core, menu, report, rules
+from checker import cleancopy, core, flow, menu, report, rules
 from tests import test_checker, test_fix
 from tests.test_judge import human
 
@@ -158,6 +160,89 @@ class Names(test_checker.Case):
         self.assertNotIn(value.encode(), self.content())
         self.assertEqual([seen.count((f"m/f{n}.py", False)) for n in range(6)], [1] * 6)
         self.assertEqual(seen.count(("m/f0.py", True)), 1)
+
+    def slow_finds(self, count, extra=()):
+        """A copy where each last check finds only one more value. Returns the result, the values, and the names that each last check could read."""
+        found = [human() for _ in range(count)]
+        self.values += found
+        for n, value in enumerate(found):
+            self.write(f"m/s{n}.py", f'password = "{value}"\n')
+        for name, text in extra:
+            self.write(name, text)
+        for n in range(4):
+            self.write(f"m/f{n}.py", f"x = {n}\n")
+        self.no_git()
+        run, seen = core.Checker.run, []
+
+        def blind(checker, point, base=None):
+            result = run(checker, point, base)
+            keep = 0 if point == "room" else 1
+            if point == "join":
+                seen.append(None if checker.only is None else {*checker.only})
+            for fid in [f for f, v in checker.value_of.items() if v in found][keep:]:
+                del checker.value_of[fid]
+            if point == "room":
+                checker.flagged.clear()
+            return result
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(core.Checker, "run", blind):
+            return cleancopy.make(self.repo, self.out, leave_out=True), found, seen
+
+    def test_last_check_repeats_on_changed_files_only(self):
+        """Many finds, one after the other, need two checks of the full copy: the first one and the one at the end."""
+        r, found, seen = self.slow_finds(4)
+        self.assertEqual([seen[0], seen[-1]], [None, None])
+        self.assertEqual(seen.count(None), 2)
+        self.assertGreater(len(seen), 4)
+        for only in seen[1:-1]:
+            self.assertFalse({f"m/f{n}.py" for n in range(4)} & only)
+        self.assertEqual([row[0] for row in r["rounds"]], [int(s is None) for s in seen])
+        self.assertEqual(r["rounds"][-1][2:], [0, 0, 0, 0])
+        for value in found:
+            self.assertNotIn(value.encode(), self.content())
+
+    def test_one_commit_with_all_files_after_repeats(self):
+        """The commits with a part of the files are gone, and no value is in the Git store."""
+        r, found, _ = self.slow_finds(3)
+        run = lambda *a: cleancopy.git(self.out, *a).decode()  # noqa: E731
+        self.assertEqual(run("rev-list", "--all", "--count").strip(), "1")
+        self.assertEqual(run("status", "--porcelain", "--ignored"), "")
+        self.assertEqual({*run("ls-files").split()}, {*(f"m/f{n}.py" for n in range(4)), *(f"m/s{n}.py" for n in range(3)), "README.md", r["guide"]})
+        blobs = cleancopy.git(self.out, "cat-file", "--batch-all-objects", "--batch")
+        for value in found:
+            self.assertNotIn(value.encode(), blobs)
+
+    def test_late_value_in_a_form_that_cannot_be_blanked(self):
+        """A value that only a last check finds is also searched in the files that did not change."""
+        value = human()
+        part = value[:4] + "<b></b>" + value[4:]
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("word/document.xml", f"<w>{part}</w>")
+        with mock.patch(__name__ + ".human", lambda: value):
+            (self.repo / "m").mkdir(exist_ok=True)
+            (self.repo / "m/a.docx").write_bytes(data.getvalue())
+            r, _, _ = self.slow_finds(1)
+        self.assertFalse((self.out / "m/a.docx").exists())
+        self.assertIn("m/a.docx", r["dirty"])
+
+    def test_strange_names_in_a_repeat(self):
+        """Git must read each name as it is, not as a pattern or an option."""
+        value = human()
+        self.values.append(value)
+        names = ["m/:(top)x.py", "-A.py", "m/[a]*.py", "m/new\nline.py", "m/!b.py"]
+        r, _, seen = self.slow_finds(2, [(n, f'password = "{value}"\n') for n in names])
+        self.assertGreater(len(seen), 2)
+        self.assertEqual({*cleancopy.git(self.out, "ls-files", "-z").decode().split("\0")} & {*names}, {*names})
+        self.assertNotIn(value.encode(), self.content())
+
+    def test_times_show_each_last_check(self):
+        with mock.patch.dict(os.environ, self.env):
+            checker = core.Checker(self.repo)
+            flow.remember(checker, copy=dict(version="1.0", seconds=5, steps=[], rounds=[[1, 9, 2, 1, 3, 0], [0, 3, 0, 0, 0, 0], ["<b>", 1, 1, 1, 1, 1], 7]))
+            text = "\n".join(flow.show_times(checker))
+        self.assertIn("last check 1, full copy: 9 files, 2 findings, 1 new values, 3 files repaired, 0 files left out", text)
+        self.assertIn("last check 2, changed files only: 3 files", text)
+        self.assertNotIn("<b>", text)
 
     # -- what a person sees --
     def test_page_of_a_copy(self):

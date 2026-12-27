@@ -1,5 +1,10 @@
 # Changes
 
+## 0.16.1, 2026-12-27
+
+- **Quicker clean copy:** if the last check finds something, the tool repairs it and repeats the check with only the files that changed or had a finding. When nothing new appears, it reads the full copy one more time. Before, each repeat opened, saved and searched all files. Only a check of the full copy that finds nothing can end the work.
+- `agent-safe times PROJECT` shows each last check of a clean copy: how many files it covered, and how many findings, new values, repaired files and left out files it had. Numbers only.
+
 ## 0.16.0, 2026-12-28
 
 **Do not give an agent a clean copy that version 0.14.0 or 0.15.0 made, if the project has a `.env` file. Do not use `bring-back` of 0.15.0. Make a new copy.** Attack run 14 found 17 holes, 6 of them important. Each one is repaired or, for a small rest, written in `docs/LIMITS.md`.
