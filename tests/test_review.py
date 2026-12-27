@@ -338,6 +338,29 @@ class Review(test_checker.Case):
         run = subprocess.run([str(test_checker.SCANNER), "dir", str(self.out), "--no-banner", "-l", "error", "-f", "json", "-r", "-"], capture_output=True, text=True, cwd=self.tmp.name)
         self.assertEqual([h["File"] for h in json.loads(run.stdout or "null") or [] if h["RuleID"] == "generic-api-key" and ".env" in h["File"]], [])
 
+    def test_empty_key_and_the_next_line(self):
+        """The rule of Gitleaks takes the next line as the value of an empty key."""
+        rule = re.compile(r"(?i)[\w.-]{0,50}?(?:access|auth|(?-i:[Aa]pi|API)|credential|creds|key|passw(?:or)?d|secret|token)(?:[ \t\w.-]{0,20})[\s'\"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'\"\s=]{0,5}([\w.=-]{10,150})(?:[\x60'\"\s;]|$)")
+        text = "API_KEY=\nREDIS_CACHE_HOST_2=redis-dev-01\nSLACK_TOKEN=\"\"\r\n\nSEO_BATCH_SIZE_V2=500\nexport AUTH_SECRET=   \nQUEUE_NAME_V2=jobs\nRANK_API_KEY_1=\nRANK_API_KEY_2=\nEMPTY=\nX=1\n"
+        self.assertGreaterEqual(len(rule.findall(text)), 4)
+        form, marks = cleancopy.settings_form(text.encode(), b"k" * 32)
+        form = form.decode()
+        self.assertEqual(rule.findall(form), [])
+        self.assertEqual(marks, {})
+        values = lambda s: [line.strip().replace('""', "").strip() for line in s.split("\n")]  # noqa: E731
+        self.assertEqual(values(form), values(text))
+        if shutil.which("node"):
+            (self.repo / "n.env").write_text(form)
+            run = subprocess.run(["node", "-e", "console.log(JSON.stringify(require('util').parseEnv(require('fs').readFileSync(process.argv[1],'utf8'))))", str(self.repo / "n.env")], capture_output=True, text=True)
+            got = json.loads(run.stdout)
+            self.assertEqual((got["API_KEY"], got["REDIS_CACHE_HOST_2"], got["RANK_API_KEY_1"], got["RANK_API_KEY_2"], got["X"]), ("", "redis-dev-01", "", "", "1"))
+            (self.repo / "n.env").unlink()
+        self.assertIn("\nEMPTY=\n", form)
+        self.write(".env.dev", text)
+        shutil.rmtree(self.repo / ".git", ignore_errors=True)
+        self.copy("--leave-out")
+        self.assertEqual((self.out / ".env.dev").read_bytes().decode(), form)
+
     # -- the app in the copy starts --
     def test_composer_and_json_stay_valid(self):
         sign, value = secrets.token_hex(16), secrets.token_urlsafe(40).replace("-", "a").replace("_", "b")

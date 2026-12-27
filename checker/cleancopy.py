@@ -181,6 +181,12 @@ def settings_form(data, key):
         mark = mark_of(key, value)
         lines[n] = (m.group(1).replace("\r", "") if good else "# ") + mark + ("\r" if line.endswith("\r") else "")
         marks[mark] = m.group(2) if good else "a line of a settings file"
+    for n, line in enumerate(lines[:-1]):
+        m = SETTING.match(line.removesuffix("\r"))
+        if m and not m.group(3).strip(" \t\"'") and KEYWORD.search(m.group(2)) and re.match(r"[\w.=-]{10}", next((x for x in lines[n + 1:n + 5] if x.strip()), "")):
+            # A common rule of other scanners reads over the end of a line: after an empty API_KEY= it takes the full next line as the key.
+            # It permits five signs between them. Quotes and spaces are still an empty value for Node, Docker Compose, PHP and the shell. Spaces alone are not: Node then reads the next line.
+            lines[n] = m.group(1).rstrip() + '""' + " " * 6 + ("\r" if line.endswith("\r") else "")
     return "\n".join(lines).encode(code), marks
 
 
@@ -197,6 +203,7 @@ def address_form(value, key):
     return f"{start}{user}:{mark}@{rest}", mark
 
 
+KEYWORD = re.compile(r"access|auth|api|cred|key|pass|secret|token", re.I)
 COMMENT_BEHIND = re.compile(r"\s+#.*$")
 CALM = re.compile(r"\s*#[#\sA-Za-z,.'()-]*")  # a comment with words only
 SPEAKS = re.compile(judge.PASSWORD_WORD + "|" + judge.SHORT_WORD + "|" + judge.KEY_WORD + "|" + judge.ACCESS_WORD, re.I)

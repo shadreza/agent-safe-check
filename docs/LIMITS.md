@@ -57,6 +57,7 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 26. A program that runs as your user can write a false memory of the last check. Then `report` does not read a file that has a secret. If you do not trust the computer, use `--fresh`. `check` for programs and pipelines never uses the memory, and the last check of a clean copy does not use it.
 27. A name that a library declares is not a question, if your own code uses it only as a name. In your own documents, comments, settings and texts in quotes, it is a question.
 28. The page of a review has a lock that we built from the parts of Python and the browser (PBKDF2 and HMAC). A short or known password does not protect it.
+29. `docker run --env-file` reads quotes as a part of the value. In a copy, an empty setting such as `API_KEY=` can have two quotes, so this command does not see it as empty. Docker Compose does.
 
 ## What it does not do
 

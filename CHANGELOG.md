@@ -1,5 +1,9 @@
 # Changes
 
+## 0.21.2, 2026-12-28
+
+- **Fewer false alarms of other scanners:** a common rule (`generic-api-key` of Gitleaks) reads an empty `API_KEY=` in a `.env` file, and takes the next line as the key. In a copy, such a line is `API_KEY=""` with six spaces behind it now, so the rule stops there. The value is still empty for Node, Docker Compose, PHP and the shell.
+
 ## 0.21.1, 2026-12-28
 
 **Update before you use the review.** Attack run 17 found 18 holes, 6 of them important. All are repaired. Make a new copy.
