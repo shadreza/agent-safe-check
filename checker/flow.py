@@ -12,6 +12,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -243,6 +244,15 @@ def tunnel(port):
     good = len(part) == 4 and part[3].isdigit() and all(c in "0123456789abcdefABCDEF.:%" or c.isalnum() for c in part[2])
     host, ssh_port = (part[2], part[3]) if good else ("THIS-COMPUTER", "22")
     return f"ssh -N -o ExitOnForwardFailure=yes -L {port}:127.0.0.1:{port}" + (f" -p {ssh_port}" if ssh_port != "22" else "") + f" {user}@{host}"
+
+
+def fetch(path):
+    """The command that gets a file to the computer with the browser. Empty if the person sits here."""
+    if not os.environ.get("SSH_CONNECTION"):
+        return ""
+    who = tunnel(1).rsplit(" ", 1)[-1]
+    port = re.search(r" -p (\d+) ", tunnel(1))
+    return f"scp{f' -P {port.group(1)}' if port else ''} {who}:{shlex.quote(core.clean(str(path)))} ."
 
 
 def can_break():

@@ -1,5 +1,18 @@
 # Changes
 
+## 0.21.0, 2026-12-28
+
+**The review of a clean copy is made for a person now.** `agent-safe review PROJECT`, or "Answer the questions" in the menu.
+
+- **Only real questions.** A name that a library declares is no question. Files with the same question are one question. A large real project had 241 places to look at, and nearly all were in libraries.
+- **Each question shows the text and the code around it,** and has two buttons. Letters that nobody can see are shown with their names.
+- **A password closes the page,** because it shows code. The tool does not save the password. The page loads nothing and sends nothing.
+- **The answer changes the copy:** a secret is blanked, and a file is taken out, in some seconds. The next copy does not ask the same question again.
+- `--here` asks the questions in the terminal, without a browser.
+- **Repaired, important for PHP:** the names that Composer makes, such as `ComposerStaticInit...`, were blanked, and a part of the line behind them. Then the program in the copy did not start.
+- Repaired: a mark in the middle of `\\n` made a JSON file not valid.
+- Repaired: in the menu, "I need more time" had the sign DO THIS NOW.
+
 ## 0.20.1, 2026-12-28
 
 - **The question about folders is a clear selection now,** with one best answer: leave them out, choose one by one, or copy all. It says that your project keeps all folders, and what each folder is. Before, a person had to write a text.

@@ -37,12 +37,12 @@ def best(info):
         return "back", f"Something changed {info['worked']:,} files or folders in the copy. This looks like the work of the agent, and it is not in your project yet."
     if moved and not info.get("tested"):
         return "test", (f"{info['left']:,} places still have a secret, because only a person can change them. The other secrets left the code. " if info.get("left") else "The found secrets left the code. ") + "Only a test shows that the program still works."
-    if not check:
-        return "report", "Nobody knows yet what is in this project. The check finds it, and it only reads."
     if copy and not copy["changed"] and copy["time"] > max(brought, moved):
         if copy.get("risks") and not info.get("looked"):
-            return "lists", f"The copy is ready, but the tool is not sure about {copy['risks']:,} places. You decide in some minutes what a tool cannot decide."
+            return "lists", f"The copy is ready. {copy['risks']:,} questions are left that only a person can answer."
         return "agent", "The copy is ready, and it is up to date."
+    if not check:  # a copy that is up to date had a full check of its own
+        return "report", "Nobody knows yet what is in this project. The check finds it, and it only reads."
     if copy and brought >= copy["time"] and brought > moved:
         if check["sure"] and not moved:
             return "move", "The work is back. Now make the project itself clean, and you do not need a copy the next time."
@@ -69,11 +69,12 @@ def items(info, first):
              skip="The project did not change after the last copy." if copy and not copy.get("changed") else ""),
     ]
     if copy:
-        out.append(item("lists", "Look at the list of the copy", "Shows where the list is: names and files that the tool is not sure about.", time="Some minutes of reading", then="You say that you looked. Then the agent can start."))
+        out.append(item("lists", "Answer the questions", f"Shows {copy.get('risks') or 0:,} texts and files with their code. You say which ones are fine.", time="About " + ("one minute" if (copy.get("risks") or 0) < 6 else f"{(copy.get('risks') or 0) // 5 + 1} minutes"), then="Secrets are blanked at once, and the agent can start. The next copy does not ask again.",
+                        blocked="" if copy.get("risks") else "There is no open question."))
     if copy or check.get("answer") == "yes":
         out.append(item("agent", "Start the agent", "Shows the commands to start your agent in the correct folder. The tool does not start it.", changes=SAFE if copy else "The agent works in your project.",
                         then="The agent works. Come back here, and the tool sees what it did." if copy else "The agent works.",
-                        blocked="First look at the list of the copy." if copy.get("risks") and not info.get("looked") and first == "lists" else ""))
+                        blocked="First answer the questions." if copy.get("risks") and not info.get("looked") and first == "lists" else ""))
     if copy.get("back"):
         out.append(item("back", "Bring the work back", "Shows what the agent did, and then asks you.", changes="Your project changes only after a second yes.", time="Some seconds", then="Your project has the new work, with its real values.",
                         blocked="" if info.get("worked") else "Nothing changed in the copy yet. First the agent must work there."))
@@ -107,7 +108,7 @@ def facts(info):
     """What is true now, as (text, color) lines. No advice is in here, so that there is only one voice."""
     check, copy, lines = info["check"], info["copy"], []
     if not check:
-        return [("No check yet.", None)]
+        return [("No check yet.", None), *([(f"Clean copy, made {flow.ago(copy['time'])}: {copy['folder']}", "33" if copy["changed"] else "32")] if copy else [])]
     lines.append((f"Checked {flow.ago(check['time'])}: {check['sure']:,} certain, {check['possible']:,} possible" + (". Something changed after it" if check["changed"] else ""), "33" if check["changed"] else COLORS.get(check["answer"])))
     top = max((count for _, count in check["groups"]), default=1)
     lines += [(title, ("bar", count, top)) for title, count in check["groups"][:4]]

@@ -40,7 +40,7 @@ import urllib.parse
 import warnings
 from pathlib import Path
 
-from . import advice, inside, integrity, judge, rules
+from . import advice, inside, integrity, judge, packages, review, rules
 from .core import MAX_FILE, Checker, Incomplete, clean
 
 BLANK = "REDACTED"
@@ -272,7 +272,7 @@ NO_PROGRAM = (".json", ".xml", ".sql", ".svg", ".lock", ".map", ".plist", ".xlf"
 
 
 def names_some(names, root, wanted):
-    """{name: [does the code declare it, number of program files that have it]}. Only a program counts, not a document, a settings file or a comment."""
+    """{name: [the place where the code declares it, number of program files that have it]}. Only a program counts, not a document, a settings file or a comment."""
     out = {}
     finder = Finder([w.encode() for w in wanted])
     patterns = {w.encode(): re.compile(DECLARED.replace(b"%s", w.encode())) for w in wanted}
@@ -280,7 +280,7 @@ def names_some(names, root, wanted):
         data = (root / rel).read_bytes()
         code = judge.kind_of(rel) == "code" and not rel.lower().endswith(NO_PROGRAM)
         for w in finder.near(data):
-            row = out.setdefault(w.decode(), [False, 0])
+            row = out.setdefault(w.decode(), [None, 0])
             row[1] += code
             at, tries = data.find(w) if code and not row[0] else -1, 0
             while at >= 0 and not row[0] and tries < 2000:  # look near the name only. A pattern over a large file is slow
@@ -289,12 +289,12 @@ def names_some(names, root, wanted):
                     line = near[near.rfind(b"\n", 0, m.start()) + 1:m.end()].decode("latin-1")
                     whole = at < 330 or b"\n" in near[:m.start()]  # is the start of the line here? If not, it can be in quotes
                     if m.end() >= len(near) - 2 and whole and not judge.comment(line) and not IN_COMMENT.search(line) and not any(line.count(q) % 2 for q in "\"'`"):
-                        row[0] = True
+                        row[0] = rel, data.count(b"\n", 0, at) + 1
                 at = data.find(w, at + len(w))
     return out
 
 
-def program_names(root, checker, values, work=None):
+def program_names(root, checker, values, work=None, declared=None):
     """Two sets of the values that are names in the code of this project.
     stay: a possible secret only. It is not blanked.
     narrow: a certain secret with the name of a library or a page, such as password = "libssh2". It is blanked only where it was found."""
@@ -307,9 +307,11 @@ def program_names(root, checker, values, work=None):
         return set(), set()
     seen = {}
     for part in spread(work, names_some, [p.relative_to(root).as_posix() for p in files_of(root)], root, sorted({n for n, _ in wanted.values()})):
-        for name, (declared, files) in part.items():
-            row = seen.setdefault(name, [False, 0])
-            seen[name] = [row[0] or declared, row[1] + files]
+        for name, (place, files) in part.items():
+            row = seen.setdefault(name, [None, 0])
+            seen[name] = [min((p for p in (row[0], place) if p), key=lambda p: (not packages.of(root, p[0]), p), default=None), row[1] + files]
+    if declared is not None:
+        declared.update({v: seen[name][0] for v, (name, _) in wanted.items() if seen.get(name, [None])[0]})
     stay = {v for v, (name, sure) in wanted.items() if not sure and seen.get(name, [False])[0]}
     return stay, {v for v, (name, sure) in wanted.items() if sure and seen.get(name, [False])[0] and seen[name][1] >= MANY_FILES}
 
@@ -480,6 +482,12 @@ def blank(root, checker, values, new=None, again=(), work=None, narrow=frozenset
     return changed
 
 
+def escaped(m):
+    """In JSON, a key can start in the middle of a sign such as \\n. This letter stays, or the file is not valid."""
+    before = m.string[max(0, m.start() - 9):m.start()]
+    return m.group()[:1] if (len(before) - len(before.rstrip(b"\\"))) % 2 and m.group()[:1] in b'nrtbf"/' else b""
+
+
 def blank_some(names, root, values, own_line, key):
     changed = {}
     table, finder = table_of(frozenset(v for v in values if not common(v)), key)
@@ -497,7 +505,7 @@ def blank_some(names, root, values, own_line, key):
             if v in data:
                 short = len(v) < 8
                 pattern = (rb"(?<!\w)" if short else b"") + re.escape(v) + (rb"(?!\w)" if short else b"") + (b"" if b"\0" in v else more)
-                data, n = re.subn(pattern, lambda m, v=v: table[v] + b"\n" * m.group().count(b"\n"), data)  # the line numbers stay
+                data, n = re.subn(pattern, lambda m, v=v: escaped(m) + table[v] + b"\n" * m.group().count(b"\n"), data)  # the line numbers stay
                 count += n
         if clean(rel) in own_line:
             lines = data.split(b"\n")
@@ -645,6 +653,30 @@ GIT_NAME = re.compile(r"(?i)^(?:\.git|git~\d+)[. ]*(?::.*)?$|(?:^|\\)(?:\.git|gi
 UNSEEN = re.compile("[" + rules.INVISIBLE + "]")
 
 
+def answer(project, folder, asks, bad):
+    """A person looked at the questions. `bad`: the numbers of the secrets and of the files that must go out of the copy. Returns (blanked files, files left out, list for bring-back)."""
+    source, root = Checker(project), Path(folder)
+    if git(root, "status", "--porcelain").strip() or git(root, "rev-list", "--all", "--count").strip() != b"1":
+        raise Incomplete("Somebody worked in this copy already, so the answer cannot change it. Make a new copy: the tool remembers your answer.")
+    found = {n: review.value_at(source, folder, a) for n, a in enumerate(asks, 1) if n in bad and a["kind"] == "name"}
+    if not all(found.values()):
+        raise Incomplete("A file of the copy changed. Make a new copy: the tool remembers your answer.")
+    values = {f[0] for f in found.values()}
+    source.value_of = {asks[n - 1]["id"]: f[0] for n, f in found.items()}
+    source.found = dict.fromkeys(source.value_of, {})
+    source.lines_of = {asks[n - 1]["id"]: [(asks[n - 1]["file"], asks[n - 1]["line"])] for n in found}
+    changed = blank(root, source, values) if values else {}
+    out = set(left(root, values)[0]) if values else set()
+    out |= {f for n, a in enumerate(asks, 1) if n in bad and a["kind"] == "file" for f in a["files"]}
+    remove(root, sorted(out))
+    if changed or out:
+        repository(root)
+        git(root, "add", "-A", "-f")
+        git(root, "commit", "-q", "--allow-empty", "--no-verify", "-m", "Clean copy, after the review of a person")
+    rows = (row.split(b"\t", 1) for row in git(root, "ls-tree", "-r", "-z", "--full-tree", "HEAD").split(b"\0") if row)
+    return changed, out, {os.fsdecode(name): info.split()[2].decode() for info, name in rows}
+
+
 def chosen(folders):
     """The paths that a person leaves out, in the form of the names in the project."""
     out = []
@@ -713,6 +745,8 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=(), 
         return source.hide(clean(name))
     hidden = Path(tempfile.mkdtemp(prefix=PREFIX, dir=final.parent))  # only this user can read it
     states = []
+    declared = {}  # {value: (file, line)} of its class, function or variable
+    answers = source._json("answers.json")  # what a person said about earlier questions
     stay, narrow = set(), set()  # names in the code of the project, see program_names()
     proved = {}  # {file: hash} of the files that a last check read in the commit, with no secret finding
 
@@ -721,7 +755,8 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=(), 
         certain = {v for fid, v in checker.value_of.items() if v in stay and checker.found.get(checker.listed.get(fid, fid), {}).get("sure")}
         stay.difference_update(certain)  # a later check knows more
         new = with_decoded(open_values(checker)) - values - stay - narrow
-        names, some = program_names(root, checker, new, work)
+        names, some = program_names(root, checker, new, work, declared)
+        names = {v for v in names if answers.get(source.ident("secret", v)) != "secret"}
         stay.update(names)
         narrow.update(some)
         return new - names
@@ -865,8 +900,8 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=(), 
         learn(source)
         work.stage("3. Blank each secret, and check each file that changed")
         work.doing("Look which of these texts are names in the code")
-        found_stay, found_narrow = program_names(root, source, values, work)
-        stay |= found_stay
+        found_stay, found_narrow = program_names(root, source, values, work, declared)
+        stay |= {v for v in found_stay if answers.get(source.ident("secret", v)) != "secret"}
         narrow |= found_narrow
         values -= stay
         changed = wipe(source)
@@ -988,14 +1023,29 @@ def make(project, out=None, ref="HEAD", work=None, leave_out=False, without=(), 
             for checker in seen:
                 for fid, v in checker.value_of.items():  # the place that looks like a secret says more than the first one
                     kept.update({v: (file, line) for file, line in checker.lines_of.get(fid, ())[:1] if v in kept and line and (final / file).is_file()})
-        there = {clean(n) for n in listing}
-        return dict(first=first, rounds=rounds, broken=[shown(n) for n in not_valid], guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=len(decided),
+        asks, libraries = [], {}
+        for v, (file, line) in sorted(kept.items(), key=lambda x: x[1]):
+            known, place = source.ident("secret", v), declared.get(v)
+            library = v in stay and place and packages.of(final, place[0])
+            if library:
+                libraries[library] = libraries.get(library, 0) + 1
+            elif answers.get(known) != "fine":
+                asks.append(dict(kind="name", id=known, file=file, line=line, size=len(v), declared=[*place] if place else None))
+        groups = {}
+        for name in sorted(listing):
+            for fid, (_, message) in risks.get(clean(name), {}).items():
+                key = review.group(source, message, (final / name).read_bytes())
+                if answers.get(key) != "fine":
+                    groups.setdefault(key, dict(kind="file", id=key, message=message, files=[]))["files"].append(name)
+        asks += groups.values()
+        blanked.pop(page, None)
+        return dict(asks=asks, libraries={shown(n): c for n, c in libraries.items()}, first=first, rounds=rounds, broken=[shown(n) for n in not_valid], guide=page, settings=[shown(n) for n in settings], values=(source.values | values) - stay, place=final, folder=shown(str(final)), commit=commit[:12], left_out=[shown(n) for n in left_out], skipped=skipped, not_wanted=not_wanted, without=[shown(n) for n in without], decided=len(decided),
                     dirty=[shown(n) for n in dirty], large=[shown(n) for n in large], not_copied=[shown(n) for n in not_copied],
                     history=[shown(n) for n in history], closed=[shown(n) for n in opaque], closed_stay=not leave_out, not_text=not_text,
                     nested=[] if has_git else [shown(clean(n)) for n in source.nested],
                     blanked={shown(n): c for n, c in blanked.items() if n not in dirty},
-                    names=sorted((shown(file), line) for file, line in kept.values()),
-                    risks=sorted({row for n, rows in risks.items() if n in there for row in rows.values()}))
+                    names=[(shown(a["file"]), a["line"]) for a in asks if a["kind"] == "name"],
+                    risks=[(shown(n), a["message"]) for a in asks if a["kind"] == "file" for n in a["files"]])
     finally:
         shutil.rmtree(hidden, ignore_errors=True)
         for state in states:

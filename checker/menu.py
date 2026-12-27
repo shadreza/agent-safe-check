@@ -1,7 +1,7 @@
 """The terminal app: a menu for a person, and a screen with the next step for each project. It starts the normal commands and does nothing itself.
 
 - It starts only our own program, with a list of words and without a shell. So a path cannot become a command.
-- It asks for a folder only. It never asks for a password or a key.
+- It never asks for a password or a key of the project. For the review page, a person chooses a new password.
 - It cannot close a finding. That needs "agent-safe decide", with a name and a reason.
 """
 import os
@@ -85,7 +85,7 @@ BADGE = "1;30;42"
 def detail(screen, choice, now, full=True):
     """What happens after Enter? A person must know it before they press the key."""
     color = "33" if choice.get("blocked") or choice.get("skip") else "32" if now else "36"
-    title = "YOU SHOULD NOT DO THIS NOW" if choice.get("blocked") else "NOT NEEDED NOW" if choice.get("skip") else "DO THIS NOW" if now else "YOU CAN ALSO DO THIS"
+    title = "YOU SHOULD NOT DO THIS NOW" if choice.get("blocked") else "NOT NEEDED NOW" if choice.get("skip") else "DO THIS NOW" if now else "YOU CAN ALSO DO THIS" if now is not None else "WHAT ENTER DOES"
     rows, wide = [], screen.width() - 5
     parts = [("Wait: " + choice["blocked"], "33")] if choice.get("blocked") else [("Why: " + choice["why"], None)] if choice.get("why") else [(choice["skip"], "33")] if choice.get("skip") else []
     parts += [("Enter: " + choice["what"], "1" if now else None)] if choice.get("what") else []
@@ -108,7 +108,7 @@ def block(screen, choices, at, frame=0, last="", way=None):
     end = ["", screen.fit([(f"  Arrow keys or a number, then Enter. {last}", "2")])]
     picture = [*road(screen, *way, frame, screen.width()), ""] if way else []
     for some, full in ((picture, True), ([], True), ([], False), ([], None)):
-        boxes = [detail(screen, c, i == 0 and bool(c.get("why")), full) if full is not None and (c.get("what") or c.get("why")) else [] for i, c in enumerate(choices)]
+        boxes = [detail(screen, c, (i == 0 and bool(c.get("why"))) if any(o.get("why") for o in choices) else None, full) if full is not None and (c.get("what") or c.get("why")) else [] for i, c in enumerate(choices)]
         high = max(map(len, boxes))
         out = [*some, *listed, *([""] if high else []), *boxes[at], *[""] * (high - len(boxes[at])), *end]
         if len(out) < size.lines:
@@ -354,15 +354,56 @@ def test(screen, folder):
 
 
 def lists(screen, folder, info):
-    copy = info["copy"]
-    print("\n".join(screen.panel([[], [("Open this page in the browser:", None)], [("  " + (copy.get("page") or "There is no page. The list was in the terminal."), "1;36")],
-                                  [("Read the parts \"A person must read these files first\" and \"Names that stay\".", None)], [("Is one of them a real secret? Then do not start the agent.", "33")], []], "LOOK AT THE LIST", "", "32")))
-    if copy.get("page"):
-        print("  " + copy["page"])
-    print()
-    if choose(screen, [option(None, "I need more time", "Goes back. The tool asks again the next time.", why="These are the places that a tool cannot decide.", short=""),
-                       option("looked", "I looked at all of them, they are no secrets", "The tool remembers it. Then you can start the agent.", short="go on")], "q: go back", (guide.TODAY, 1)) == "looked":
-        say(folder, "looked")
+    """The questions that a tool cannot answer. A person sees the text and its code, on a page or here."""
+    made, many = False, info["copy"].get("risks") or 0
+    if not isinstance(info["copy"].get("asks"), list):
+        print("  This copy is from an older version, which could not show the questions well. Make a new copy.")
+        input("\n  Enter: go back ")
+        return
+    while True:
+        print()
+        page = option("page", "Make the page again" if made else "Open the questions as a page", "Makes one page with the code of each question. You choose a password for it now.", short="in the browser, with a password")
+        here_ = option("here", "Answer them here", "Shows one question after the other in this terminal, with its code.", short="no browser needed")
+        code = option("code", "Write the answer from the page", "Asks for the short answer that the page shows at its end, such as k7m-ok.", short="the last line of the page")
+        first, others = (code, [here_, page]) if made else (page, [here_, code])
+        first["why"] = "Answer all questions on the page. At its end, it shows a short answer." if made else f"{many:,} questions wait for you. You see the text and the code around it, so this takes some minutes."
+        choice = choose(screen, [first, *others, option(None, "Later", "Goes back. The questions stay.", short="the agent cannot start yet")], "q: later", (guide.TODAY, 1))
+        print()
+        if choice is None:
+            return
+        if choice == "page":
+            made = start(["review", folder]) == 0 or made
+            continue
+        words = ["--here"] if choice == "here" else ["--answer=" + input("  The answer: ").strip()]
+        if start(["review", folder, *words]) == 0:
+            return
+
+
+def ask_all(screen, some, code):
+    """One question after the other. Returns the same answer as the page, or None if the person stops."""
+    bad, n = [], 0
+    while n < len(some):
+        c = some[n]
+        rows = [[], [(clean(c["title"]), "1;33")], []]
+        rows += [[(part, None)] for part in textwrap.wrap(clean(c["why"]), screen.width() - 5)]
+        for file, lines in c["code"]:
+            rows += [[], [(clean(file), "2")]]
+            rows += [[(f"{number:>6}  ", "2"), (clean(before), None), (clean(mark), "1;30;43"), (clean(behind), None)] for number, before, mark, behind in lines]
+        if len(c["files"]) > 1 or not c["code"]:
+            rows += [[], *([(clean(f), "2")] for f in c["files"][:6]), *([[(f"and {len(c['files']) - 6} more files", "2")]] if len(c["files"]) > 6 else [])]
+        print("\n".join(screen.panel([*rows, []], f"QUESTION {n + 1} OF {len(some)}", "", "33")) + "\n")
+        back = [option("back", "Go back one question", "Asks the last question again.")] if n else []
+        choice = choose(screen, [option("fine", c["fine"], "Goes to the next question.", short="it stays in the copy"), option("bad", c["bad"], "Changes only the copy. Your project keeps it.", short="not sure? Then choose this"), *back], "q: stop, and keep the questions")
+        print()
+        if choice is None:
+            return None
+        if choice == "back":
+            n -= 1
+            bad = [b for b in bad if b != n + 1]
+            continue
+        n += 1
+        bad += [n] if choice == "bad" else []
+    return "-".join([code, *(map(str, bad) if bad else ["ok"])])
 
 
 def project(screen, folder):

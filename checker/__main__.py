@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import bringback, cleancopy, doctor, fixpage, flow, integrity, live, menu, moveout, readers, report
+from . import bringback, cleancopy, doctor, fixpage, flow, integrity, live, menu, moveout, readers, report, review
 from .core import HOOK, Checker, Incomplete, clean
 
 EXIT = {"clean": 0, "blocked": 1, "incomplete": 2}
@@ -101,6 +101,70 @@ def save(path, text):
         raise
 
 
+def kept_asks(checker, asks):
+    """The questions for later. A file name with a secret in it is not saved."""
+    good = lambda n: checker.safe_name(n) == n  # noqa: E731
+    out = []
+    for q in asks:
+        q = dict(q)
+        if q["kind"] == "name":
+            q.update(file=q["file"] if good(q["file"]) else "", declared=q["declared"] if q["declared"] and good(q["declared"][0]) else None)
+        else:
+            q["files"] = [n for n in q["files"] if good(n)] or [""]
+        out.append(q)
+    return out
+
+
+def look(a):
+    """The questions of the last clean copy: make the closed page, ask them here, or take the answer."""
+    checker = Checker(a.project)
+    data = flow.load(checker)
+    last = data.get("copy") or {}
+    asks, folder = last.get("asks"), last.get("folder")
+    if not isinstance(asks, list) or not folder or not Path(folder).is_dir():
+        raise Incomplete("There is no clean copy with questions. Version 0.21.0 or later must make it.")
+    if not asks:
+        flow.note(checker, "looked")
+        print("There is no question. The copy is ready.")
+        return 0
+    code = review.code_of(checker, asks)
+    if a.here:
+        a.answer = menu.ask_all(live.Screen(), review.cards(checker, folder, asks), code)
+        if not a.answer:
+            print("  Nothing changed. The questions wait for you.")
+            return 1
+    if a.answer:
+        bad = review.parse(a.answer, code, len(asks))
+        if bad is None:
+            raise Incomplete(f"This is not an answer for these questions. It starts with {code}, for example {code}-ok or {code}-2-5.")
+        answers = checker._json("answers.json")
+        answers.update({q["id"]: "fine" if n not in bad else "secret" if q["kind"] == "name" else "out" for n, q in enumerate(asks, 1)})
+        checker._save("answers.json", answers)
+        changed, out, listing = cleancopy.answer(a.project, folder, asks, bad)
+        old = bringback.load_list(checker, folder)
+        import hashlib
+        bringback.save_list(checker, folder, {n: old[n] if n in old and old[n][0] == oid else [oid, hashlib.sha256((Path(folder) / n).read_bytes()).hexdigest()] for n, oid in listing.items()})
+        flow.remember(checker, copy={**last, "asks": [], "risks": 0, "time": int(time.time())}, looked=time.time() + 1)
+        print(f"Thank you. {len(asks) - len(bad)} are fine." + (f" Blanked in {len(changed)} files. {len(out)} files are out of the copy." if bad else "") + "\nThe tool remembers your answers for the next copy. The copy is ready for the agent.")
+        return 0
+    if not sys.stdin.isatty():
+        raise Incomplete("The page needs a password from a person. Start this in a terminal.")
+    print("  The page shows code of your project. A password closes it. Only you know it, and the tool does not save it.\n")
+    password = review.new_password()
+    old = Path(last["page"]) if last.get("page") else None
+    rest = re.search(r"(?s)<main>(.*)</main>", old.read_text("utf-8")).group(1) if old and old.is_file() else ""
+    name = checker.safe_name(checker.root.name)
+    out = Path.home() / "agent-safe-reports" / f"{re.sub(r'[^A-Za-z0-9-]+', '-', name).strip('-')[:40] or 'project'}-{checker.ident('report', checker.root)[:6]}-review.html"
+    if out.parent.resolve().is_relative_to(checker.root):
+        raise Incomplete("The folder for the page is in the project.")
+    out.parent.mkdir(mode=0o700, exist_ok=True)
+    save(out, review.page(name, review.body(checker, name, review.cards(checker, folder, asks), asks, last.get("libraries") or {}, rest), password, report.STYLE))
+    print(f"  The page is ready: {checker.safe_name(str(out))}")
+    if (far := flow.fetch(out)):
+        print(f"\n  The browser is on a different computer? Run this there, and then open the file:\n\n    {far}")
+    return 0
+
+
 def copy(a, work):
     team = os.environ.get("AGENT_SAFE_TEAM_KEY")
     checker = Checker(a.project)
@@ -131,7 +195,7 @@ def copy(a, work):
         for s in work.done:
             row = steps.setdefault(s["key"], [s["key"], 0, 0, 0])
             row[1:] = [row[1] + 1, row[2] + s["count"], round(row[3] + s["seconds"], 1)]
-        flow.remember(checker, copies=dict(list(copies.items())[-20:]), copy=dict(guide=r["guide"], parts=parts, steps=list(steps.values()), rounds=r["rounds"], version=doctor.VERSION, back=True, time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"]) + len(r["names"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
+        flow.remember(checker, copies=dict(list(copies.items())[-20:]), copy=dict(asks=kept_asks(checker, r["asks"]), libraries=r["libraries"], guide=r["guide"], parts=parts, steps=list(steps.values()), rounds=r["rounds"], version=doctor.VERSION, back=True, time=int(time.time()), folder=folder, mark=mark, risks=len(r["asks"]), seconds=seconds, without=a.without if all(checker.safe_name(w) == w for w in a.without) else [], page=flow.safe_path(checker, page) if page else None))
     work.finish()
     work.close()
 
@@ -172,15 +236,15 @@ def copy(a, work):
         ready = not (r["risks"] or r["names"])
         code = "32" if ready else "33"
         numbers = [(sum(r["blanked"].values()), "values blanked", "36"), (len(r["left_out"]) + len(r["dirty"]) + len(r["large"]), "files left out", "36"),
-                   (len(r["names"]), "names to look at", "33" if r["names"] else "32"), (len(r["risks"]), "files to read first", "33" if r["risks"] else "32")]
+                   (len(r["asks"]), "questions for you", "33" if r["asks"] else "32"), (sum(r["libraries"].values()), "names of libraries, no question", "2")]
         end = "\n".join(work.panel([[], *([(f"{n:>8,}", "1;" + c), (f"  {text}", None)] for n, text, c in numbers), [], [("What now", "1")], *([(f"  {n}  ", "36"), (text, None)] for n, text in enumerate((
-                                       "Look at the names and files in the list", "Start the agent in this folder, in a sandbox. It reads " + r["guide"], "Bring its work back: agent-safe bring-back PROJECT",
+                                       ("Answer the questions: agent-safe review PROJECT" if r["asks"] else "Nothing waits for you. The copy is ready"), "Start the agent in this folder, in a sandbox. It reads " + r["guide"], "Bring its work back: agent-safe bring-back PROJECT",
                                        "Cancel the old keys at the provider. They still work"), 1)), []],
                                    "CLEAN COPY", ("READY" if ready else "NOT YET: A PERSON MUST LOOK"), code))
     else:
         end = ""
     if r["names"]:
-        print(f"  Not blanked: {len(r['names']):,} texts that look like a secret, but the code uses them as the name of a class, function or variable. A person must look at them:"
+        print(f"  Not blanked: {len(r['names']):,} texts that look like a secret, but the code uses them as the name of a class, function or variable. A person must look at them. Best: agent-safe review PROJECT"
               + listed(n + (f":{line}" if line else "") for n, line in r["names"]))
     if page:
         print(f"\nAll lists: {checker.safe_name(str(page))}")
@@ -343,6 +407,10 @@ def main():
     o.add_argument("project")
     z = sub.add_parser("state")  # for the menu and the page. No help text, so it is not in the list
     z.add_argument("project")
+    q = sub.add_parser("review", help="the questions of the last clean copy that only a person can answer: a page with a password, or here in the terminal")
+    q.add_argument("project")
+    q.add_argument("--here", action="store_true", help="ask in the terminal, and make no page")
+    q.add_argument("--answer", help="the answer that the page shows at its end, such as k7m-ok or k7m-2-5")
     w = sub.add_parser("note")  # for the menu: a person says that a step is done
     w.add_argument("project")
     w.add_argument("what", choices=["looked", "tested", "brought"])
@@ -399,6 +467,9 @@ def main():
             integrity.lock_network()
             print(json.dumps(flow.state(Checker(a.project))))
             return 0
+        if a.cmd == "review":
+            integrity.lock_network()
+            return look(a)
         if a.cmd == "note":
             flow.note(Checker(a.project), a.what)
             return 0

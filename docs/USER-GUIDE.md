@@ -12,6 +12,7 @@
 | A copy for the agent, because you cannot repair everything today | `agent-safe clean-copy PROJECT` |
 | The report in the browser, with a button that makes this copy | `agent-safe fix PROJECT` |
 | To close a finding, after you looked at it | `agent-safe decide PROJECT ID ...` |
+| To answer the questions of a clean copy | `agent-safe review PROJECT` |
 | To move the secrets out of the code, so that the project still works | `agent-safe move-out PROJECT` |
 | To start a program with these secrets | `agent-safe run PROJECT -- COMMAND` |
 | To stop new secrets before each commit | `agent-safe install-hook PROJECT` |
@@ -19,7 +20,7 @@
 
 `report` and `check --at join` do the same full check. `report` also writes a page with the repairs. `check` is for programs and hooks.
 
-**The menu** starts these commands for you, and shows your last projects. It cannot close a finding, because that needs a name and a reason. It asks for a folder only, never for a password.
+**The menu** starts these commands for you, and shows your last projects. It cannot close a finding, because that needs a name and a reason. It never asks for a password or a key of your project. For the review page, you choose a new password.
 
 One line has **DO THIS NOW**. It is the best step, and the cursor is on it already. The box below the list says what Enter does, before you press it. To stop the movement on the screen, set `AGENT_SAFE_STILL=1`.
 
@@ -50,6 +51,21 @@ No. The tool remembers the last check. `agent-safe open PROJECT` compares the pr
 | A part of the check did not run | The answer is not known | Read why in the report |
 
 You can make a clean copy in each case. **The copy never trusts an old report:** it reads the project again, because the tool saves no secret value.
+
+## Answer the questions of a clean copy
+
+The tool is not sure about some texts and files. Only a person can say if a text is a name in the code or a secret.
+
+```sh
+agent-safe review PROJECT          # makes a page. You choose a password for it
+agent-safe review PROJECT --here   # or: the same questions in the terminal
+```
+
+1. Open the page in a browser, and write the password. The page shows each text with the code around it.
+2. Click one of the two buttons for each question. Not sure? Choose the second one: the copy is safer, and your project keeps the text.
+3. At its end, the page shows a short answer, such as `k7m-ok` or `k7m-2-5`. Write it in the menu.
+
+The page is safe to copy to a different computer, if the password is good. Do not send the password with it.
 
 ## Move the secrets out of the code
 

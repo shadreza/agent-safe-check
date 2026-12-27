@@ -63,7 +63,7 @@ class Run13(test_checker.Case):
         for code, declared in ((f"  state->{v} = NULL;", True), (f"  x = Tanuki::{v};", True), (f'  go("old->{v}");', False), (f"  go('a', \"x::{v}\");", False), (f"  // state->{v}", False), (f"  ->{v}", False),
                                ("x" * 400 + f'"a->{v}', False), (f'  go("$" + ${v});', True)):
             self.write("a.c", f"int x;\n{code}\n")
-            self.assertEqual(cleancopy.names_some(["a.c"], self.repo, [v])[v][0], declared, code[-60:])
+            self.assertEqual(bool(cleancopy.names_some(["a.c"], self.repo, [v])[v][0]), declared, code[-60:])
 
     def test_name_in_data_is_no_declaration(self):  # H1
         v = name()
@@ -186,7 +186,7 @@ class Run13(test_checker.Case):
         v = name()
         self.write("a.js", f"{v} x=1;" * 200_000)
         begin = time.monotonic()
-        self.assertEqual(cleancopy.names_some(["a.js"], self.repo, [v]), {v: [False, 1]})
+        self.assertEqual(cleancopy.names_some(["a.js"], self.repo, [v]), {v: [None, 1]})
         self.assertLess(time.monotonic() - begin, 5)
 
     # -- H5, H6, H10, H11: the memory of a project --

@@ -70,7 +70,7 @@ SKIP_TOKEN = re.compile(
     r"|^#\d+$|^[\w.+-]+@[\w-]+\.[\w.-]+$|^@|^--?[a-z]|^&\w+;|\(\)$|^\w+\(|^\d+(?:st|nd|rd|th|px|ms|kb|mb|gb|min|hrs?)$", re.I)
 NAME_WITH_NUMBER = re.compile(r"(?:sha|md|aes|base|utf|oauth|crc|bcrypt|argon|pbkdf|http|ipv|rsa|ed|hs|rs|es|uuid|int|uint|float|x)[-_]?(?:1|2|3|4|5|6|7|8|16|32|64|128|224|256|384|512|25519)(?!\d)", re.I)
 # Shapes that are never a password: a sortable ID (ULID), a file name, a name that starts with a date or number, a security notice, a version.
-NAME_SHAPE = re.compile(r"Controller@\w+$|^last-\d+-\w+$|^[01][0-9A-HJKMNP-TV-Z]{25}$|\.(?:md|php|py|js|ts|vue|json|ya?ml|sql|rb|go|java|kt|cs|png|jpe?g|svg|gif|pdf|csv|txt|html?|css|sh|xml|zip|gz|log)(?::[\d-]+)?$"
+NAME_SHAPE = re.compile(r"^Composer(?:Static|Autoloader)Init[0-9a-f]{32}$|Controller@\w+$|^last-\d+-\w+$|^[01][0-9A-HJKMNP-TV-Z]{25}$|\.(?:md|php|py|js|ts|vue|json|ya?ml|sql|rb|go|java|kt|cs|png|jpe?g|svg|gif|pdf|csv|txt|html?|css|sh|xml|zip|gz|log)(?::[\d-]+)?$"
                         r"|^\d{4}[-_]\d\d[-_]\d\d[-_T]|^\d{2,4}(?:-[a-z]{2,}){2,}$|^GHSA-|^v\d+\.\d+|^[a-z][\w./-]*:[\^~]?\d+(?:\.\d+)*$|^[\w.-]*[/.][\w./-]*\?\w+$|/\d{8}-|^[a-z]+\d*\.[A-Z][A-Za-z]+$|(?<![A-Za-z0-9])0x[0-9a-f]+$")
 SKIP_CASED = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$|^[A-Z]{2,10}-\d+$")  # DB_HOST, JIRA-123
 URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,12}://[^\s\"'<>|)\]]+", re.I)
