@@ -7,6 +7,7 @@
 | You want | Command |
 |---|---|
 | A menu, and no commands to learn | `agent-safe` |
+| To continue: where was I, and what is the next step? | `agent-safe open PROJECT` |
 | The answer: can an AI agent use this project? | `agent-safe report PROJECT` |
 | A copy for the agent, because you cannot repair everything today | `agent-safe clean-copy PROJECT` |
 | The report in the browser, with a button that makes this copy | `agent-safe fix PROJECT` |
@@ -16,7 +17,7 @@
 
 `report` and `check --at join` do the same full check. `report` also writes a page with the repairs. `check` is for programs and hooks.
 
-**The menu** starts these commands for you. It cannot close a finding, because that needs a name and a reason. It asks for a folder only, never for a password.
+**The menu** starts these commands for you, and shows your last projects. It cannot close a finding, because that needs a name and a reason. It asks for a folder only, never for a password.
 
 ## 1. Make a report
 
@@ -33,6 +34,18 @@ A small project takes some seconds. A very large one can take many minutes. The 
 To stop, press Ctrl-C. Then there is no answer, and no report.
 
 For a terminal without colors, use `--plain`, or set `NO_COLOR=1`.
+
+### Do I need a new report each time?
+
+No. The tool remembers the last check. `agent-safe open PROJECT` compares the project with it:
+
+| The screen says | Meaning | Best next step |
+|---|---|---|
+| Nothing changed after this check | The report is still true | Make the clean copy, or repair |
+| The project or the tool changed after this check | The list can be wrong | Check again |
+| A part of the check did not run | The answer is not known | Read why in the report |
+
+You can make a clean copy in each case. **The copy never trusts an old report:** it reads the project again, because the tool saves no secret value.
 
 ## 2. Read the report
 
@@ -115,6 +128,23 @@ agent-safe fix PROJECT --page FILE   # opens a report that you saved in a differ
 Click **Fix**. The tool makes a new copy beside the project, with `--leave-out`, and shows the result on the page. It never writes over an older copy.
 The saved page has no button, because it has no script and cannot start a program. So keep the terminal open, and press Ctrl-C at the end.
 
+### The project is on a different computer
+
+Example: you sit at computer A. The project is on computer B, and you use B over SSH.
+
+**The simple way, without a browser:** on B, run `agent-safe open PROJECT`, and select "Make a clean copy".
+
+**The page with the button:** think of a closed pipe from A to B. Only you can look into it.
+
+1. On B, run `agent-safe fix PROJECT`. It shows one command and one address.
+2. On A, open a new terminal, and run the command. It starts with `ssh -N`. It shows nothing, and this is correct. Keep it open.
+3. On A, open the address in the browser. The address works for one browser only.
+
+- If A cannot use the port, stop the page and select a different one: `agent-safe fix PROJECT --port 47700`.
+- If you use a short SSH name for B, write it in place of `user@address`.
+- **Never open the page to the network** with a firewall rule or a public tunnel. The report shows where the secrets are.
+- A large project needs a long time. Start `tmux` on B first, so that a broken connection does not stop the work.
+
 ### Bring the work back
 
 To bring the work back, make a patch in the copy. Read it, then apply it in the project:
@@ -144,6 +174,7 @@ Now Git checks the staged files before each commit. A person can skip this check
 |---|---|
 | `agent-safe report PROJECT` | Full check, with a report |
 | `agent-safe clean-copy PROJECT` | A copy for an AI agent |
+| `agent-safe open PROJECT` | The last check, and the best next step |
 | `agent-safe fix PROJECT` | The last report in the browser, with a button for the copy |
 | `agent-safe check PROJECT --at join` | Full check, in the terminal |
 | `agent-safe check PROJECT --at room` | The current files only, without the history |

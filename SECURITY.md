@@ -25,7 +25,7 @@ A hacked tool is worse than no tool. Think of the seal on a medicine bottle: if 
 | Somebody changes the code of the tool | The live view, the report and `doctor` compare each file with `SHA256SUMS` |
 | A bad Python package on your computer | Python loads its own library and our folder only. We use no outside package |
 | The tool or the scanner sends your keys out | On Linux, the system closes the network for both before the check. The screen shows it |
-| A website or a different user presses the Fix button | The page answers on 127.0.0.1 only, its address works one time, and each click needs a cookie and our own page. The button has no input |
+| A website or a different user presses the Fix button | The page answers on 127.0.0.1 only, also over SSH. Its address works for one browser, and if a second program uses it, the page closes. Each click needs a cookie for this page only. The button has no input |
 | A bad GitHub Action | Each action has a fixed commit ID, not a name that can move |
 
 **Examine the tool without our code:**
@@ -47,7 +47,7 @@ So the owner of the repository must do these things on GitHub:
 
 - Each guard has a test. Many tests also remove the guard, and prove that the test then fails.
 - Each test that uses a fake secret also makes sure that no output shows it.
-- An AI "thief" attacks the tool after a change of a guard. In its last five runs, it found 53 holes. They are repaired, and the important repairs have a test. A few are limits that we cannot remove, and [Limits](docs/LIMITS.md) names them.
+- An AI "thief" attacks the tool after a change of a guard. In its last six runs, it found 66 holes. They are repaired, and the important repairs have a test. A few are limits that we cannot remove, and [Limits](docs/LIMITS.md) names them.
 
 ## Outside parts
 

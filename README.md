@@ -29,9 +29,14 @@ The last lines must all say `ok`. To examine the setup again, run `agent-safe do
 
 ## How you use it
 
-Type `agent-safe`. A menu opens. Select the work, and give the folder:
+Type `agent-safe`. A menu opens. Select "Work on a project", and give the folder:
 
 ![The menu](docs/menu.png)
+
+The screen of the project shows what is done, and the best next step. Stop when you want: the tool remembers it, and sees if the project changed.
+It works over SSH too:
+
+![The screen of a project](docs/project.png)
 
 If you know the commands, you do not need the menu. It starts the same commands.
 
@@ -80,11 +85,8 @@ agent-safe clean-copy PROJECT    # makes PROJECT-clean beside the project
 It also works for a folder without Git. The copy has no old Git history and no secret files. Each secret that the tool found is blanked. Give the agent the copy, not the project.
 **The old keys still work, so cancel them also.**
 
-Do you prefer a button? This opens the last report in your browser, with a **Fix** button that makes the copy:
-
-```sh
-agent-safe fix PROJECT
-```
+**Later, or on a different computer over SSH:** `agent-safe open PROJECT` shows the next step, and makes the copy in the terminal.
+Do you prefer a button? `agent-safe fix PROJECT` opens the last report in your browser, with a **Fix** button.
 
 ### Try it first with a practice project
 

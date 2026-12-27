@@ -6,9 +6,10 @@ import re
 import signal
 import sys
 import tempfile
+import time
 from pathlib import Path
 
-from . import cleancopy, doctor, fixpage, integrity, live, menu, readers, report
+from . import cleancopy, doctor, fixpage, flow, integrity, live, menu, readers, report
 from .core import HOOK, Checker, Incomplete
 
 EXIT = {"clean": 0, "blocked": 1, "incomplete": 2}
@@ -17,6 +18,7 @@ EXIT = {"clean": 0, "blocked": 1, "incomplete": 2}
 HELP = """which command do I need?
   You want a menu                              agent-safe
   You are a person, and you want the answer    agent-safe report PROJECT
+  You want the next step for a project         agent-safe open PROJECT
   You want the report with a Fix button        agent-safe fix PROJECT
   You cannot repair everything today           agent-safe clean-copy PROJECT
   A finding is wrong, or its key is cancelled  agent-safe decide PROJECT ID ...
@@ -90,15 +92,31 @@ def save(path, text):
 
 
 def copy(a, work):
+    team = os.environ.get("AGENT_SAFE_TEAM_KEY")
+    checker = Checker(a.project)
+    if team:
+        os.environ["AGENT_SAFE_TEAM_KEY"] = team  # the first checker removes it, and the copy needs it
+    mark = flow.mark(checker)  # before the copy: a change during the work must count as a change
     r = cleancopy.make(a.project, a.out, a.ref, work, a.leave_out)
+    checker.values = r.pop("values")
+    folder = flow.safe_path(checker, r.pop("place"))
+    if folder:
+        flow.remember(checker, copy=dict(time=int(time.time()), folder=folder, mark=mark, risks=len(r["risks"])))
     work.close()
     print(f"Clean copy of {r['commit'] or 'the files on the disk'}: {r['folder']}")
     print(f"  Left out: {len(r['left_out'])} secret files" + "".join(f"\n    {n}" for n in r["left_out"]))
-    for names, what in ((r["dirty"], "files that cannot be cleaned"), (r["large"], "files larger than 100 MB. The tool cannot read them"), (r["not_copied"], "folders with packages. Install them again in the copy")):
+    for names, what in ((r["dirty"], "files that cannot be cleaned"), (r["history"], "files with the old history of Git or a similar tool. The tool did not read it"),
+                        ([] if r["closed_stay"] else r["closed"], "archives that the tool cannot read fully, or that have old history"), (r["large"], "files larger than 100 MB. The tool cannot read them"), (r["not_copied"], "folders with packages. Install them again in the copy")):
         if names:
             print(f"  Left out: {len(names)} {what}" + "".join(f"\n    {n}" for n in names))
     if r["skipped"]:
-        print(f"  Left out: {r['skipped']} links or submodules")
+        print(f"  Left out: {r['skipped']} links, submodules, or files of a Git store")
+    if r["nested"]:
+        print(f"  Not read: the old history of {len(r['nested'])} repositories in the project. It is not in the copy" + "".join(f"\n    {n}" for n in r["nested"]))
+    if r["closed_stay"] and r["closed"]:
+        print(f"  IN THE COPY, but the tool cannot read them fully: {len(r['closed'])} archives. A person must examine them, or use --leave-out" + "".join(f"\n    {n}" for n in r["closed"]))
+    if r["not_text"]:
+        print(f"  In the copy: {r['not_text']} files that are not text, such as pictures and PDF files. The tool can miss a secret in them")
     print(f"  Blanked: {sum(r['blanked'].values())} values. Examine these files, because the code can need a change:" + "".join(f"\n    {n} ({c})" for n, c in sorted(r["blanked"].items())))
     if r["decided"]:
         print(f"  Not blanked: {r['decided']} values, because a person decided about them")
@@ -126,6 +144,7 @@ def main():
     r.add_argument("project")
     r.add_argument("--out", help="the page (HTML). Default: ~/agent-safe-reports/PROJECT-NUMBER.html")
     r.add_argument("--json", action="store_true", help="print the report as data, and write no page")
+    r.add_argument("--quiet-next", action="store_true", help=argparse.SUPPRESS)  # for the menu, which shows the next step itself
     r.add_argument("--csv", action="store_true", help="also write a table for a spreadsheet, beside the page")
     r.add_argument("--name", help="project name in the team decision folder (AGENT_SAFE_TEAM_DIR)")
     y.add_argument("project")
@@ -137,6 +156,11 @@ def main():
     x.add_argument("project")
     x.add_argument("--page", help="the report, if it is not in ~/agent-safe-reports")
     x.add_argument("--no-browser", action="store_true", help="only print the address")
+    x.add_argument("--port", type=int, help="a fixed port on this computer, for example for an SSH tunnel")
+    o = sub.add_parser("open", help="where are we with this project, and what is the next step? For a person, in the terminal, also over SSH")
+    o.add_argument("project")
+    z = sub.add_parser("state")  # for the menu and the page. No help text, so it is not in the list
+    z.add_argument("project")
     s = sub.add_parser("snapshot", help="record the run-later files before an agent starts")
     s.add_argument("project")
     d = sub.add_parser("decide", help="record a person's decision about one finding")
@@ -159,19 +183,27 @@ def main():
             return menu.main()
         ap.print_help()
         return 2
+    if a.cmd == "open" and not all(map(live.is_terminal, (sys.stdin, sys.stdout, sys.stderr))):
+        ap.error("open needs a terminal. For a program, use report or clean-copy")
     if a.cmd == "doctor":
         return doctor.main()
     if a.cmd == "check" and (a.at == "pr") != bool(a.base):
         ap.error("--base is required with --at pr, and only there")
     work = live.Work()
     try:
+        if a.cmd == "open":
+            return menu.main(a.project)
+        if a.cmd == "state":
+            integrity.lock_network()
+            print(json.dumps(flow.state(Checker(a.project))))
+            return 0
         if a.cmd in ("clean-copy", "check", "report"):
             work = begin(a, big=a.cmd != "check" or a.at in ("join", "night"))
         if a.cmd == "clean-copy":
             return copy(a, work)
         checker = Checker(a.project, getattr(a, "name", None), work=work)
         if a.cmd == "fix":
-            return fixpage.main(checker, a.page, not a.no_browser)
+            return fixpage.main(checker, a.page, not a.no_browser, a.port)
         if a.cmd == "check":
             result = checker.run(a.at, a.base)
             work.close()
@@ -187,6 +219,7 @@ def main():
                 raise Incomplete("--out is the name of the page. The table gets the same name with .csv.")
             if not a.json and (out.is_relative_to(checker.root) or out.is_dir()):
                 raise Incomplete("Write the report to a file outside the project. Use --out.")
+            mark = None if a.json else flow.mark(checker)  # before the check: a change during the check must count as a change
             result = checker.run("join")
             data = report.build(result, checker.safe_name(checker.root.name))
             work.close()
@@ -204,6 +237,8 @@ def main():
                         save(out.with_suffix(".old.csv"), old)  # the words of people must not be lost
                     save(table, report.sheet(data, old))
                 c = data["counts"]
+                flow.remember(checker, check=dict(time=int(time.time()), answer=data["answer"], sure=c["sure"], possible=c["possible"], page=flow.safe_path(checker, out), mark=mark,
+                                                  seconds=round(sum(w["seconds"] for w in data["work"])), problems=len(data["problems"]), groups=[[g["title"], len(g["findings"])] for g in data["groups"]]))
                 if isinstance(work, live.Screen) and live.is_terminal(sys.stdout):
                     told = [f"{c['sure']} certain, {c['possible']} possible. {c['decided']} decided by a person, {c['notes']} notes."]
                     told += [f"{len(g['findings']):>5}  {g['title']}" for g in data["groups"]]
@@ -215,8 +250,8 @@ def main():
                 else:
                     print(f"Can an AI agent use this project? {data['answer_text']}\n{c['sure']} certain issues, {c['possible']} possible issues.")
                 print(f"Report: {checker.safe_name(str(out))}")
-                if data["groups"]:
-                    print("Fix:    agent-safe fix PROJECT" + (" --page FILE" if a.out else "") + " opens this report with a button that makes a clean copy")
+                if not a.quiet_next:
+                    print("Next:   agent-safe open PROJECT shows the next step, now or later. It works over SSH too")
                 if a.csv:
                     print(f"Table:  {checker.safe_name(str(out.with_suffix('.csv')))}")
             return EXIT[result["verdict"]]

@@ -1,4 +1,4 @@
-"""The terminal app: a menu for a person. It starts the normal commands and does nothing itself.
+"""The terminal app: a menu for a person, and a screen with the next step for each project. It starts the normal commands and does nothing itself.
 
 - It starts only our own program, with a list of words and without a shell. So a path cannot become a command.
 - It asks for a folder only. It never asks for a password or a key.
@@ -9,14 +9,16 @@ import select
 import signal
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
-from . import doctor, live
+from . import doctor, flow, live
+from .core import Incomplete, clean
 
-PROGRAM = Path(__file__).resolve().parent.parent / "agent-safe"
+WORDS = {"yes": "YES", "person": "NOT YET", "no": "NO", "unknown": "NOT KNOWN"}
+COLORS = {"yes": "32", "person": "33", "no": "1;31", "unknown": "35"}
 CHOICES = (
-    ("Check a project", "Start here. You get the answer and a page with the repairs", "report"),
-    ("Make a clean copy", "For an AI agent: no history, and each found secret is blanked", "clean-copy"),
+    ("Work on a project", "Start here. Check it, clean it, then start the agent", "project"),
     ("Examine this tool", "Is the setup correct? Did somebody change a file?", "doctor"),
     ("What does it do?", "The full truth, on one screen", "about"),
     ("Stop", "", None),
@@ -53,20 +55,21 @@ def key(stream):
     return {b"\r": "enter", b"\n": "enter", b"k": "up", b"j": "down", b"q": "stop", b"\x04": "stop", b"": "stop"}.get(data) or data.decode("ascii", "replace")
 
 
-def choose(screen):
-    """Select a line with the arrow keys or a number."""
+def choose(screen, choices=CHOICES, last="q to stop"):
+    """Select a line with the arrow keys or a number. Returns the third part of the line, or None."""
     import termios
     import tty
     stream, at = sys.stdin.fileno(), 0
     old = termios.tcgetattr(stream)
+    wide = max(len(name) for name, _, _ in choices) + 2
 
     def draw(first=False):
         if not first:
-            screen.out.write(f"\x1b[{len(CHOICES) + 2}F\x1b[J")
-        for i, (name, text, _) in enumerate(CHOICES):
+            screen.out.write(f"\x1b[{len(choices) + 2}F\x1b[J")
+        for i, (name, text, _) in enumerate(choices):
             on = i == at
-            screen.out.write(screen.fit([(("  ❯ " if screen.nice else "  > ") if on else "    ", "1;36"), (f"{i + 1}  {name:<20}", "1;36" if on else None), (text, None if on else "2")]) + "\n")
-        screen.out.write("\n" + screen.fit([("    Arrow keys or a number, then Enter. q to stop", "2")]) + "\n")
+            screen.out.write(screen.fit([(("  ❯ " if screen.nice else "  > ") if on else "    ", "1;36"), (f"{i + 1}  {name:<{wide}}", "1;36" if on else None), (text, None if on else "2")]) + "\n")
+        screen.out.write("\n" + screen.fit([(f"    Arrow keys or a number, then Enter. {last}", "2")]) + "\n")
         screen.out.flush()
     try:
         tty.setcbreak(stream)
@@ -77,10 +80,10 @@ def choose(screen):
             if k == "stop":
                 return None
             if k == "enter":
-                return CHOICES[at][2]
+                return choices[at][2]
             if k in ("up", "down"):
-                at = (at + (1 if k == "down" else -1)) % len(CHOICES)
-            elif k.isdigit() and 1 <= int(k) <= len(CHOICES):
+                at = (at + (1 if k == "down" else -1)) % len(choices)
+            elif k.isdigit() and 1 <= int(k) <= len(choices):
                 at = int(k) - 1
             draw()
     finally:
@@ -111,9 +114,18 @@ def ask_folder(screen):
         readline.set_auto_history(False)
     except ImportError:
         pass  # without the Tab key
-    print("\n  Which folder? Write the path. The Tab key completes it. Empty: go back")
+    old = flow.recent()
+    if old:
+        print("\n  " + screen.paint("Your last projects", "1"))
+        for n, (then, root, answer) in enumerate(old, 1):
+            print(screen.fit([(f"  {n}  ", "1;36"), (f"{WORDS.get(answer, '?'):<10}", COLORS.get(answer)), (f"{flow.ago(then):<16}", "2"), (clean(root), None)]))
+        print("\n  Write a number, or the path of a different folder. The Tab key completes it. Empty: go back")
+    else:
+        print("\n  Which folder? Write the path. The Tab key completes it. Empty: go back")
     while True:
         text = input("  Path: ").strip()
+        if text.isdigit() and 1 <= int(text) <= len(old):
+            return old[int(text) - 1][1]
         if len(text) > 1 and text[0] == text[-1] and text[0] in "'\"":
             text = text[1:-1]  # a path that was dropped into the terminal
         if not text:
@@ -131,7 +143,7 @@ def ask_folder(screen):
 def start(words):
     """Start our own program, and wait. Ctrl-C stops the check, not the menu."""
     old = signal.signal(signal.SIGINT, lambda *_: None)
-    child = subprocess.Popen([str(PROGRAM), *words])
+    child = subprocess.Popen([str(flow.PROGRAM), *words])
     try:
         return child.wait()
     finally:
@@ -141,7 +153,95 @@ def start(words):
             child.wait(30)
 
 
-def main(screen=None):
+def steps(info):
+    """What is true now, and what can a person do? Returns (lines, choices). The first choice is the best next step."""
+    check, copy = info["check"], info["copy"]
+    see = ("Look at the report", "In the browser. It also works over SSH", "fix")
+    new = ("Make a clean copy", "For the agent, without the found secrets. No browser needed", "copy")
+    test = ("Check the project" if not check else "Check again", "The full check. It only reads", "report")
+    lines, choices = [], []
+    if not check:
+        lines.append(("This project has no check yet.", None))
+        choices = [test, new]
+    else:
+        lines.append((f"Last check: {flow.ago(check['time'])}. {WORDS.get(check['answer'], '?')}: {check['sure']:,} certain, {check['possible']:,} possible", COLORS.get(check["answer"])))
+        lines += [(f"  {count:>5}  {title}", "2") for title, count in check["groups"][:4]]
+        if len(check["groups"]) > 4:
+            lines.append((f"         and {len(check['groups']) - 4} more groups in the report", "2"))
+        only_no_git = check["answer"] == "unknown" and not info["git"] and check["problems"] == 1
+        if check["changed"]:
+            lines.append(("The project or the tool changed after this check, so the list can be wrong.", "33"))
+            choices = [test, new, see]
+        elif check["answer"] == "unknown" and not only_no_git:
+            lines.append(("A part of the check did not run. The report says why. Repair this first.", "33"))
+            choices = [see, test, new]
+        else:
+            lines.append(("Nothing changed after this check. You do not need a new one.", "32"))
+            if only_no_git:
+                lines.append(("It is NOT KNOWN only because this folder has no Git history. The findings are correct.", "2"))
+            choices = [see, new, test] if check["answer"] == "yes" else [new, see, test]
+    if copy:
+        lines += [("", None), (f"Clean copy: {copy['folder']}", "1"), (f"Made {flow.ago(copy['time'])}. " + ("The project or the tool changed after it." if copy["changed"] else "It is up to date."), "33" if copy["changed"] else "32")]
+        if not copy["changed"]:
+            lines.append(("Next: start the agent in this folder, in a sandbox. " + ("But first a person must read the files that the copy named." if copy.get("risks") else ""), "1"))
+            choices = [("Make a new copy", new[1], "copy") if c is new else c for c in sorted(choices, key=lambda c: c is new)]
+    if check and check["answer"] in ("no", "unknown") and check["sure"]:
+        lines.append(("The keys in the report still work. Cancel them at the provider. A copy does not do this.", "1;31"))
+    if info["leftover"]:
+        lines.append(("A copy that was not finished is beside the project: .agent-safe-copy-... It can have secrets. Delete it.", "1;31"))
+    return lines, [*choices, ("Go back", "", None)]
+
+
+def way(screen, info):
+    """The three parts of the way: check, clean copy, agent."""
+    check, copy = info["check"], info["copy"]
+    done = [bool(check and not check["changed"]), bool(copy and not copy["changed"]), False]
+    here = 2 if done[1] else 1 if done[0] else 0
+    if done[0] and check["answer"] == "yes" and not done[1]:
+        here = 2
+    yes, now, later, line = "✓●○─" if screen.nice else "x*o-"
+    parts = []
+    for i, name in enumerate(("Check", "Clean copy", "Agent")):
+        parts += [(f" {line * 4} ", "2")] if i else [("  ", None)]
+        parts.append((f"{yes if done[i] else now if i == here else later} {name}", "32" if done[i] else "1;36" if i == here else "2"))
+    return screen.fit(parts)
+
+
+def project(screen, folder):
+    """The screen of one project. A person can leave it and come back later: the tool remembers where they were."""
+    while True:
+        print(screen.paint("\n  Look at the project ...", "2"), flush=True)
+        try:
+            info = flow.ask(folder)
+        except Incomplete as err:
+            print(f"\n  STOP: {err}")
+            input("\n  Enter: go back ")
+            return
+        lines, choices = steps(info)
+        print("\n  " + screen.paint(clean(info["name"])[:screen.width() - 4], "1") + "\n\n" + way(screen, info) + "\n")
+        for text, color in lines:
+            for part in textwrap.wrap(clean(text), screen.width() - 4, subsequent_indent="    ") or [""]:
+                print("  " + screen.paint(part, color))
+        print(flush=True)
+        choice = choose(screen, choices, "q to go back")
+        if choice is None:
+            return
+        print()
+        if choice != "fix" and flow.can_break():
+            print(screen.paint("  You came by SSH, without tmux or screen. If the connection breaks, the work stops.\n", "33"))
+        if choice == "report":
+            start(["report", folder, "--quiet-next"])
+        elif choice == "copy":
+            seconds = (info["check"] or {}).get("seconds")
+            print(screen.paint("  The tool checks the project, and then the copy several times" + (f". One check needed {live.clock(seconds)}" if seconds else "") + ". Ctrl-C stops it, and leaves nothing.", "2"))
+            if start(["clean-copy", folder, "--out", str(flow.free_name(Path(folder))), "--leave-out"]) < 0:
+                print("  The program was killed. A folder .agent-safe-copy-... can still be beside the project, with secrets in it. Delete it.")
+        else:
+            start(["fix", folder])
+        input("\n  Enter: see the next step ")
+
+
+def main(folder=None, screen=None):
     screen = screen or live.Screen()
 
     def stop(*_):  # so that each "finally" gives the terminal back
@@ -149,26 +249,25 @@ def main(screen=None):
     for name in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(name, stop)
     try:
+        if folder is not None:
+            path = Path(folder).resolve()
+            if not path.is_dir():
+                raise Incomplete("The project folder does not exist.")
+            project(screen, str(path))
+            return 0
         screen.title(doctor.VERSION, move=True)
         while True:
             choice = choose(screen)
             if choice is None:
                 return 0
-            if choice == "about":
-                print(ABOUT)
-            elif choice == "doctor":
-                print()
-                start(["doctor"])
-            else:
+            if choice == "project":
                 folder = ask_folder(screen)
-                if folder is None:
-                    screen.title(doctor.VERSION)
-                    continue
-                print()
-                start([choice, folder])
-            if choice == "report" and input("\n  Enter: go back to the menu. f, then Enter: open the report with the Fix button ").strip().lower() == "f":
-                start(["fix", folder])
-            if choice != "report":
+                if folder is not None:
+                    project(screen, folder)
+            else:
+                print(ABOUT if choice == "about" else "")
+                if choice == "doctor":
+                    start(["doctor"])
                 input("\n  Enter: go back to the menu ")
             screen.title(doctor.VERSION)
     except (EOFError, KeyboardInterrupt):

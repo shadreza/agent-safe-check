@@ -125,7 +125,7 @@ def views(data, must=False):
         more = simple.decode("utf-8", "replace")
         if "\ufffd" in more and more not in out:
             out.append(more)
-    return out
+    return [t.removeprefix("\ufeff") for t in out]  # the mark that Windows editors write. With it, the first line does not start like a comment
 
 
 VAULT = re.compile(r"(?:op|vault|bao|doppler|ssm|keychain)://([\w .-]{1,60}(?:/[\w .-]{1,60}){1,6})$")  # the address of a value in a password store

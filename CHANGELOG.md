@@ -1,5 +1,19 @@
 # Changes
 
+## 0.12.0, 2026-12-27
+
+**Do not use a clean copy that version 0.11.0 made.** An attack test showed that a found secret could stay in it. Make a new one.
+
+- **The tool remembers where you were.** `agent-safe open PROJECT`, or the menu, shows the last check, says if the project changed after it, and offers the best next step. You need a new check only if something changed.
+- **Over SSH:** the clean copy works in the terminal, with no browser. For the page, `agent-safe fix` shows the SSH command and the address for your own computer. The page is never open to the network. New option: `--port`.
+- **Repaired, critical:** in a project without Git, a value that only the last check found stayed in other files of the copy.
+- **Repaired, important:** a password in a comment on the first line of a file with a byte order mark (BOM) was not found. Many Windows editors write this mark. So make the report of a project without Git again.
+- **Repaired, important:** Git stores without `HEAD` or `refs`, Git bundles, and the stores of Mercurial, Subversion and similar tools do not go into a copy.
+- **Repaired, important:** a known value in an office document or an archive is found. An archive that the tool cannot read is named, and `--leave-out` leaves it out.
+- **Repaired, important:** the variable `BROWSER` could start a program of the project.
+- Repaired: the page gave its cookie to other ports of the computer, and a different user could see its address. If two programs use the address, the page closes.
+- Repaired: a folder that became a link during the copy, a zip file that stopped `--leave-out`, a secret in the name of the project folder, forms such as `%40` in a file name, a killed copy without a message, and slow work on one very large file.
+
 ## 0.11.0, 2026-12-27
 
 - **The report shows each place and each row.** Before, it showed 4 places and "and 43 more places". Long lists are now in a part of the page that scrolls.

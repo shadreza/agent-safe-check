@@ -190,8 +190,8 @@ FIX_TEXT = ("<h3>Work with an AI agent today</h3><p>Make a clean copy beside the
 
 def fix():
     """The page has no script, so it cannot start a program. "agent-safe fix" shows the same page with a button in this place."""
-    return (f"{FIX_START}{FIX_TEXT}<p>For a page with a <b>Fix</b> button: <code>agent-safe fix PROJECT</code>. If this page is not in <code>~/agent-safe-reports</code>, add <code>--page FILE</code>.</p>"
-            f"<p>Without the button: <code>agent-safe clean-copy PROJECT --leave-out</code></p>{FIX_END}")
+    return (f"{FIX_START}{FIX_TEXT}<p>On the computer with the project, run <code>agent-safe open PROJECT</code>. It shows the next step, and makes the copy in the terminal. This works over SSH, and also a week later.</p>"
+            f"<p>For this page with a <b>Fix</b> button: <code>agent-safe fix PROJECT</code></p>{FIX_END}")
 
 
 def html(r):

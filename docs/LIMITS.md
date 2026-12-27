@@ -33,7 +33,9 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 6. Folders such as `node_modules` and `venv`, if Git does not track them. The report names them.
 7. Commits that no branch, tag or reflog has. GitHub can still have them.
 
-8. A clean copy of a folder without Git: the old history of a repository inside this folder is not read. This history does not go into the copy.
+8. A password in an archive or an office document, if the tool does not find the same password in a normal file. It searches archives for known key shapes and for the values that it already found.
+9. A known value in a different form, such as octal, base32 or cut over two lines. Text in a PDF file or a picture.
+10. A clean copy of a folder without Git: the old history of a repository inside this folder is not read. This history does not go into the copy.
 
 ## What it does not do
 

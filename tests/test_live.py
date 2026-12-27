@@ -225,12 +225,12 @@ except PermissionError: print("closed")"""
             self.assertIn(title, out)
 
     # -- the terminal app --
-    def app(self, *keys, columns=100):
+    def app(self, *keys, columns=100, words=()):
         """Give keys to the app, each one when it waits for them. Returns the exit status and the text."""
         main, part = pty.openpty()
         fcntl.ioctl(part, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
         self.env["HOME"] = self.tmp.name  # the report goes here
-        run = subprocess.Popen([str(ROOT / "agent-safe")], env={**self.env, "TERM": "xterm-256color"}, stdin=part, stdout=part, stderr=part, start_new_session=True, cwd=self.tmp.name)
+        run = subprocess.Popen([str(ROOT / "agent-safe"), *words], env={**self.env, "TERM": "xterm-256color"}, stdin=part, stdout=part, stderr=part, start_new_session=True, cwd=self.tmp.name)
         os.close(part)
         out, seen, keys, end = b"", 0, list(keys), time.monotonic() + 60
         while time.monotonic() < end:
@@ -254,12 +254,14 @@ except PermissionError: print("closed")"""
 
     def test_app_checks_a_project(self):
         value = self.secret("a.py")
-        code, out = self.app(("q to stop", b"1"), ("Check a project", b"\r"), ("Path:", b"no-such-folder\r"), ("Try again", b"'" + str(self.repo).encode() + b"'\r"),
-                             ("Enter: go back", b"\r"), ("q to stop", b"q"))
+        code, out = self.app(("q to stop", b"1"), ("Work on a project", b"\r"), ("Path:", b"no-such-folder\r"), ("Try again", b"'" + str(self.repo).encode() + b"'\r"),
+                             ("q to go back", b"\r"), ("Enter: see the next step", b"\r"), ("q to go back", b"q"), ("q to stop", b"q"))
         self.assertEqual(code, 0)
         self.assertNotIn(value, out)
         self.assertIn("STOP", out)
         self.assertIn("1 certain", out)
+        self.assertLess(out.index("no check yet"), out.index("You do not need a new one"))
+        self.assertNotIn("None", out)  # a line without a color
         self.assertEqual(len(list(Path(self.tmp.name, "agent-safe-reports").glob("*.html"))), 1)
 
     def test_app_does_not_run_a_path(self):
@@ -267,14 +269,14 @@ except PermissionError: print("closed")"""
         mark = Path(self.tmp.name) / "RAN"
         for name in (f"$(touch {mark.name})", f"a; touch {mark.name}", "--help", "x\u202ey"):
             Path(self.tmp.name, name).mkdir()
-            code, out = self.app(("q to stop", b"1"), ("Check a project", b"\r"), ("Path:", name.encode() + b"\r"), ("Enter: go back", b"\r"), ("q to stop", b"q"))
+            code, out = self.app(("q to stop", b"1"), ("Work on a project", b"\r"), ("Path:", name.encode() + b"\r"), ("q to go back", b"\r"), ("Enter: see the next step", b"\r"), ("q to go back", b"q"), ("q to stop", b"q"))
             self.assertEqual(code, 0)
             self.assertFalse(mark.exists(), name)
             self.assertIn("Can an AI agent use this project?", out)
             self.assertNotIn("usage:", out)
 
     def test_app_arrow_keys_and_small_terminal(self):
-        code, out = self.app(("q to stop", b"\x1b[B\x1b[B\x1b[B\r"), ("Enter: go back", b"\r"), ("q to stop", b"\x1b"), columns=60)
+        code, out = self.app(("q to stop", b"\x1b[B\x1b[B\r"), ("Enter: go back", b"\r"), ("q to stop", b"\x1b"), columns=60)
         self.assertEqual(code, 0)
         self.assertIn("WHAT IT CANNOT DO", out)
 

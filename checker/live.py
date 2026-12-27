@@ -134,7 +134,7 @@ class Screen(Work):
 
     # ---- drawing ------------------------------------------------------------------
     def paint(self, text, code):
-        return f"\x1b[{code}m{text}\x1b[0m" if self.color and text else text
+        return f"\x1b[{code}m{text}\x1b[0m" if self.color and text and code else text
 
     def blend(self, text, first=(64, 224, 208), last=(150, 110, 255), whole=None):
         """Color a text from left to right."""

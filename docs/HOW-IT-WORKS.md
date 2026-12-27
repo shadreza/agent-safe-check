@@ -62,11 +62,13 @@ A `.env` file with public values only does not block. The tool reads each line, 
 | `checker/rules.py` | Secret file names, dangerous files, hidden orders |
 | `checker/scanner.toml` | Our settings for the scanner |
 | `checker/cleancopy.py` | The clean copy |
+| `checker/flow.py` | Remembers the last check and copy, and sees if the project changed |
+| `checker/inside.py` | Looks into archives, and knows the stores of version control tools |
 | `checker/fixpage.py` | The page with the Fix button: a small server on this computer only |
 | `checker/advice.py` | The text of the resolutions |
 | `checker/report.py` | The page and the table |
 | `checker/live.py` | The live view, and the record of the steps |
-| `checker/menu.py` | The terminal app. It only starts the normal commands |
+| `checker/menu.py` | The terminal app, and the screen with the next step. It only starts the normal commands |
 | `checker/art.py` | The pictures of the terminal |
 | `checker/integrity.py` | The protection of the tool: hashes, and the network lock |
 | `checker/scanner.sha256` | The fixed hash of the scanner for each system |
@@ -75,6 +77,11 @@ A `.env` file with public values only does not block. The tool reads each line, 
 | `tools/` | The practice projects and the exams |
 
 It uses the Python standard library only. The scanner is the one outside part. Its version and hash are fixed in `install.sh`.
+
+## Come back later
+
+After a check, the tool saves the answer, the time, the place of the report, and a mark: one hash of the names, sizes and times of the files, and of the commits.
+If the mark is different later, something changed. The mark cannot say what changed. No secret value is saved, so the clean copy always reads the project again.
 
 ## IDs and decisions
 
