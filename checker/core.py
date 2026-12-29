@@ -114,8 +114,10 @@ class Checker:
         self.read_time = 0
         self.value_of = {}
         self.nested = []
+        self.worktrees = {}  # linked worktrees of this repository in the project: {folder: its store in .git/worktrees}
         self.skipped = []
         self.index = None
+        self.store = None  # git() works in this store of a worktree, or in the project
         self.path = integrity.safe_path(self.root)
         self.not_text = 0  # files such as pictures: only the scanner reads them
         self.gone = 0  # files that another program deleted during the check
@@ -252,13 +254,58 @@ class Checker:
             env["GIT_INDEX_FILE"] = self.index
         try:
             run = subprocess.run(
-                ["git", *SAFE_GIT, *args],
+                ["git", *SAFE_GIT, *(["--git-dir", str(self.store)] if self.store else []), *args],
                 cwd=self.root, env=env, input=stdin if stdin is not None else b"", capture_output=True, timeout=GIT_SECONDS)
         except subprocess.TimeoutExpired:
             raise Incomplete(f"git {args[0]} needed too much time.") from None
         if run.returncode not in ok:
             raise Incomplete(f"git {args[0]} failed.")
         return run.stdout
+
+    def git_in(self, store, *args):
+        """git() in the store of a worktree: it has its own index, HEAD and refs."""
+        self.store = store
+        try:
+            return self.git(*args)
+        finally:
+            self.store = None
+
+    @staticmethod
+    def git_link(path, head=""):
+        """The place that a small file of Git names, such as .git or commondir. None if it is not a real file with one line."""
+        try:
+            if not stat.S_ISREG(path.lstat().st_mode):
+                return None
+            with open(path, "rb") as f:
+                line = re.fullmatch(re.escape(head.encode()) + rb"([^\0\r\n]+)\n?", f.read(5000))
+            return (path.parent / os.fsdecode(line.group(1))).resolve() if line else None
+        except (OSError, RuntimeError, ValueError):
+            return None
+
+    def own_worktree(self, folder):
+        """The store of a linked worktree of THIS repository, or None. The project is not trusted, so all three links must agree:
+        the .git file names a folder in our .git/worktrees, and this folder names our .git and the same .git file."""
+        gd, link = self.root / ".git", folder / ".git"
+        store = self.git_link(link, "gitdir: ")
+        if not store or gd.is_symlink() or not gd.is_dir() or store.parent != gd / "worktrees":
+            return None
+        back = self.git_link(store / "gitdir")
+        if self.git_link(store / "commondir") != gd or back != link or self.git_dir().resolve() != gd:
+            return None
+        return store
+
+    def worktree_refs(self):
+        """[type, ID, name] of the refs that only a worktree has. "git log --all" in the project does not read them."""
+        return [row.split(b" ", 2) for store in self.worktrees.values()
+                for row in self.git_in(store, "for-each-ref", "--format=%(objecttype) %(objectname) %(refname)", "refs/worktree", "refs/bisect", "refs/rewritten").splitlines()]
+
+    def worktree_config(self, store):
+        """The settings that only this worktree has, also if Git does not use them now."""
+        path = store / "config.worktree"
+        if not path.is_file():
+            return []
+        out = self.git("config", "--file", str(path), "--list", "--includes", "-z").split(b"\0")
+        return [entry.decode("utf-8", "replace").partition("\n")[::2] for entry in out if entry]
 
     def git_config(self):
         """The Git settings of the project. Git reads them, so hidden forms (include files, one-line
@@ -539,7 +586,7 @@ class Checker:
 
     def refs(self):
         """Scan branch names, tag names and tag messages. A tag can also point to a file, to a folder or to another tag."""
-        rows = [r.split(b" ", 2) for r in self.git("for-each-ref", "--format=%(objecttype) %(objectname) %(refname)").splitlines()]
+        rows = [r.split(b" ", 2) for r in self.git("for-each-ref", "--format=%(objecttype) %(objectname) %(refname)").splitlines()] + self.worktree_refs()
         lines, places, files, seen = [], [], [], set()
         for kind, oid, raw in rows:
             name = raw.decode("utf-8", "replace")
@@ -600,6 +647,8 @@ class Checker:
             return
         if self.git("rev-parse", "--is-shallow-repository").strip() == b"true":
             raise Incomplete("This is a shallow clone. Fetch the full history first.")
+        if "--all" in log_range:
+            log_range = " ".join([log_range, *sorted({oid.decode() for _, oid, _ in self.worktree_refs()})])
         for name in (".betterleaksignore", ".gitleaksignore"):
             if (gd / name).exists():
                 raise Incomplete(f"{name} is inside the Git folder. It can hide secrets.")
@@ -635,14 +684,18 @@ class Checker:
 
     # ---- files ------------------------------------------------------------------
     def files(self):
-        self.nested, self.skipped = [], []
+        self.nested, self.worktrees, self.skipped = [], {}, []
 
         def fail(err):
             self.problems.append(f"Cannot read folder: {clean(os.path.relpath(err.filename, self.root))}")
         for folder, dirs, names in os.walk(self.root, onerror=fail):
             bare = "HEAD" in names and "objects" in dirs and "refs" in dirs
             if Path(folder) != self.root and (".git" in dirs or ".git" in names or bare):
-                self.nested.append(os.path.relpath(folder, self.root))
+                store = None if bare else self.own_worktree(Path(folder))
+                if store:
+                    self.worktrees[Path(folder)] = store
+                else:
+                    self.nested.append(os.path.relpath(folder, self.root))
             for d in list(dirs):
                 if (Path(folder) / d).is_symlink():
                     names.append(d)
@@ -651,10 +704,11 @@ class Checker:
             for n in sorted(names):
                 yield Path(folder) / n
         if self.git_dir():
-            for raw in self.git("ls-files", "-z").split(b"\0"):
-                path = Path(os.fsdecode(raw))
-                if DEPENDENCY_DIRS & set(path.parts[:-1]) and os.path.lexists(self.root / path):
-                    yield self.root / path
+            for folder, store in [(self.root, None), *self.worktrees.items()]:
+                for raw in self.git_in(store, "ls-files", "-z").split(b"\0"):
+                    path = Path(os.fsdecode(raw))
+                    if DEPENDENCY_DIRS & set(path.parts[:-1]) and os.path.lexists(folder / path):
+                        yield folder / path
 
     def check_file(self, path, rel):
         """Risk rules for one file. Returns its data if the secret scanner must read it."""
@@ -864,20 +918,9 @@ class Checker:
             self.add(self.ident("git-dir", gd), "risk", "git-folder-elsewhere", "block",
                      "The Git folder is outside the project. The checked history can be from a different project.",
                      dict(file=".git"))
-        lines, bad = [], []
-        for key, value in self.git_config():
-            lines += [f"{key} = {part}" for part in value.splitlines() or [""]]
-            if not rules.git_setting_is_known(key, value):
-                bad.append(key)
-            if rules.URL_PASSWORD.search(key + " " + value):
-                self.values.update(m.group(1) or m.group(2) for m in rules.URL_PASSWORD.finditer(key + " " + value))
-                self.add(self.ident("git-url", key, value), "secret", "git-url-password", "block",
-                         "A Git address contains a password or token.", dict(file=".git/config"))
-        self.scan_text(lines, [dict(file=".git/config", line=None)] * len(lines))
-        if bad:
-            self.add(self.ident("git-config", *lines), "risk", "git-config-runs-code", "block",
-                     f"Unusual Git settings. They can start a program or send data to a different place: {clean(', '.join(sorted(set(bad))))}. Read them with cat.",
-                     dict(file=".git/config"))
+        self.git_pairs(self.git_config(), ".git/config")
+        for store in self.worktrees.values():
+            self.git_pairs(self.worktree_config(store), f"{store.relative_to(self.root).as_posix()}/config.worktree")
         for hook in sorted((gd / "hooks").glob("*")):
             if hook.is_file() and hook.suffix != ".sample":
                 data = hook.read_bytes()
@@ -885,16 +928,34 @@ class Checker:
                     self.add(self.ident("hook", hook.name, data), "risk", "git-hook", "block",
                              "A Git hook runs on the laptop.", dict(file=f".git/hooks/{clean(hook.name)}"))
 
+    def git_pairs(self, pairs, file):
+        lines, bad, place = [], [], dict(file=clean(file))
+        for key, value in pairs:
+            lines += [f"{key} = {part}" for part in value.splitlines() or [""]]
+            if not rules.git_setting_is_known(key, value):
+                bad.append(key)
+            if rules.URL_PASSWORD.search(key + " " + value):
+                self.values.update(m.group(1) or m.group(2) for m in rules.URL_PASSWORD.finditer(key + " " + value))
+                self.add(self.ident("git-url", key, value), "secret", "git-url-password", "block",
+                         "A Git address contains a password or token.", place)
+        self.scan_text(lines, [dict(place, line=None)] * len(lines))
+        if bad:
+            self.add(self.ident("git-config", *lines), "risk", "git-config-runs-code", "block",
+                     f"Unusual Git settings. They can start a program or send data to a different place: {clean(', '.join(sorted(set(bad))))}. Read them with cat.",
+                     place)
+
     # ---- before and after an agent run --------------------------------------------
     def watched(self):
         seen = {}
         gd = self.git_dir()
-        custom = self.hooks_path() if gd else None
-        hooks = self.root / custom if custom else None
-        more = [q for q in hooks.rglob("*") if not q.is_dir()] if hooks and hooks.is_dir() else []
+        files = list(self.files())  # it also finds the worktrees
+        custom = {v for pairs in (self.git_config(), *map(self.worktree_config, self.worktrees.values())) for k, v in pairs if k.lower() == "core.hookspath" and v} if gd else ()
+        hooks = [folder / c for c in sorted(custom) for folder in (self.root, *self.worktrees)]  # Git starts a relative path at the folder of the worktree
+        more = [q for h in hooks if h.is_dir() for q in h.rglob("*") if not q.is_dir()]
+        more += [store / "config.worktree" for store in self.worktrees.values()]
         extra = [*more, gd / "config", gd / "config.worktree", gd / "info/attributes",
                  gd / "objects/info/alternates", *sorted((gd / "hooks").glob("*"))] if gd else []
-        for path in [*self.files(), *extra]:
+        for path in [*files, *extra]:
             rel = os.path.relpath(path, self.root)
             if path in extra or rules.is_watched(rel):
                 data = os.readlink(path).encode() if path.is_symlink() else path.read_bytes() if path.is_file() else b""
@@ -950,10 +1011,16 @@ class Checker:
 
     # ---- staged files --------------------------------------------------------------
     def staged(self):
-        names = [n for n in self.git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT",
+        self.staged_in(self.root, None)
+        for folder, store in self.worktrees.items():
+            self.staged_in(folder, store)
+
+    def staged_in(self, folder, store):
+        start = "" if folder == self.root else folder.relative_to(self.root).as_posix() + "/"
+        names = [n for n in self.git_in(store, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT",
                                      "--no-ext-diff", "--no-textconv").split(b"\0") if n]
         # In a merge conflict, Git keeps two or three versions of a file.
-        conflict = [row.split(b"\t", 1) for row in self.git("ls-files", "-u", "-z").split(b"\0") if row]
+        conflict = [row.split(b"\t", 1) for row in self.git_in(store, "ls-files", "-u", "-z").split(b"\0") if row]
         self.work.step("staged", len(names) + len(conflict), "files")
 
         def items():
@@ -963,11 +1030,11 @@ class Checker:
                     self.work.tick()
                     continue
                 data = self.git("cat-file", "blob", oid.decode())
-                self.check_content(os.fsdecode(raw), data)
-                yield os.fsdecode(raw), data
+                self.check_content(start + os.fsdecode(raw), data)
+                yield start + os.fsdecode(raw), data
             for raw in names:
                 rel = os.fsdecode(raw)
-                rows = self.git("ls-files", "-s", "-z", "--", ":(literal)" + rel).split(b"\0")
+                rows = self.git_in(store, "ls-files", "-s", "-z", "--", ":(literal)" + rel).split(b"\0")
                 row = next((r.split(b"\t")[0].split() for r in rows if r.split(b"\t", 1)[-1] == raw), None)
                 if row is None:
                     raise Incomplete("A staged file could not be read.")
@@ -976,10 +1043,10 @@ class Checker:
                     continue
                 # Read by object ID. With ":NAME", Git reads the name "0:a.py" as a different file.
                 data = self.git("cat-file", "blob", row[1].decode())  # raw content: no filter program runs
-                self.check_content(rel, data)
-                yield rel, data
+                self.check_content(start + rel, data)
+                yield start + rel, data
         self.scan_items(items())
-        self.scan_names([os.fsdecode(n) for n in names])
+        self.scan_names([start + os.fsdecode(n) for n in names])
 
     # ---- result -------------------------------------------------------------------
     def run(self, point, base=None):

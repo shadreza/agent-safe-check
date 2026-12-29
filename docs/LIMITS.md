@@ -59,6 +59,7 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 28. The page of a review has a lock that we built from the parts of Python and the browser (PBKDF2 and HMAC). A short or known password does not protect it.
 29. `docker run --env-file` reads quotes as a part of the value. In a copy, an empty setting such as `API_KEY=` can have two quotes, so this command does not see it as empty. Docker Compose does.
 30. `move-out` reads `env_file` as one path or as a list of paths. With a variable in the path, `[a, b]` or an anchor, a person must do it. The locked vault does not work with docker compose, because its program runs as a different user.
+31. If a linked worktree of the project is outside the project folder, its files, its staged files, its private refs and its own settings (`config.worktree`) are not read.
 
 ## What it does not do
 

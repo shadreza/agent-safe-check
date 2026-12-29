@@ -1,5 +1,9 @@
 # Changes
 
+## Not released
+
+- **A linked worktree of the same repository does not stop the check now**, such as `.claude/worktrees/NAME` of Claude Code. The tool also reads its staged files, its private refs and its settings. A worktree or a `.git` file of a different repository still stops the check.
+
 ## 0.22.0, 2026-12-28
 
 **`move-out` works for projects with Docker Compose now.** On the first real project it moved nothing, because compose gave the settings file to a container (`env_file`).
