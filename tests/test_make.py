@@ -71,6 +71,13 @@ class Make(unittest.TestCase):
         self.assertEqual(self.make("install-remote", "BRANCH=new").returncode, 0)
         self.assertEqual((self.installed("a"), self.installed("b")), ("two", "two"))
 
+    def test_sync_has_all_steps_in_order(self):
+        """Only the plan (make -n), so that nothing is sent."""
+        shutil.copy(ROOT / "Makefile", self.top / "here")
+        plan = subprocess.run(["make", "-n", "sync", "HOSTS=a"], cwd=self.top / "here", env=self.env, capture_output=True, text=True).stdout
+        places = [plan.index(step) for step in ("git pull --ff-only", "git push origin HEAD", "\n./install.sh", "ssh -t")]
+        self.assertEqual(places, sorted(places), plan)
+
     def test_install_here(self):
         self.git("clone", "-q", "-b", "new", str(self.top / "toy"), "here/tool", at=".")
         self.release("three")
