@@ -494,6 +494,16 @@ class Case(unittest.TestCase):
         for at in ("join", "room"):
             self.assertLessEqual({".claude/settings.json", ".vscode/tasks.json"}, self.places(self.check(at)), at)
 
+    def test_nested_repository_file_is_one_finding(self):
+        """The top project and the check of the child both see the file. A person must decide it one time only."""
+        self.child()
+        self.secret("sub/.env", "API_TOKEN={}\n")
+        self.write("sub/package.json", '{"scripts":{"postinstall":"node x.js"}}\n')
+        found = self.check("join")["findings"]
+        seen = [(i["rule"], p["file"], p.get("line")) for i in found for p in i["places"] if i["kind"] != "secret"]
+        self.assertTrue(seen)
+        self.assertEqual(len(seen), len(set(seen)), seen)
+
     def test_broken_nested_repository_is_never_clean(self):
         gd = self.child() / ".git"
         (gd / "HEAD").write_text("broken\n")

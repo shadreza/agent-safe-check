@@ -705,11 +705,16 @@ class Checker:
         if inner.git_dir() is None or inner.git_dir().resolve() != inner.root / ".git":
             raise Incomplete(f"{start}: this Git folder is broken. Its history was not checked.")
         inner.mark_builds()
+        # The files were read here also. A finding about a file has the file name in its ID, so it would come two times.
+        here = {(i["rule"], p["file"], p.get("line")) for i in self.found.values() if i["kind"] != "secret"
+                for p in i["places"] if not p.get("commit")}
         for fid, item in inner.found.items():
             for place in item["places"]:
+                if item["kind"] != "secret" and not place.get("commit") and (item["rule"], f"{rel}/{place['file']}", place.get("line")) in here:
+                    continue
                 self.add(fid, item["kind"], item["rule"], item["severity"], item["message"],
                          dict(place, file=f"{rel}/{place['file']}"), item["sure"])
-            if item.get("build"):
+            if item.get("build") and fid in self.found:
                 self.found[fid]["build"] = item["build"]
         self.values |= inner.values
         self.quiet |= inner.quiet
