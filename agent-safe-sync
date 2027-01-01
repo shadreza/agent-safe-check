@@ -8,7 +8,10 @@
 # Your machines: one name for SSH on each line of ~/.config/agent-safe/hosts, or HOSTS="user@one user@two".
 # DIR is the folder of the tool in the home folder of the other machine.
 #
+# It asks for each password at the start. Then you can leave it alone. It does not read or save a password.
+#
 # This command uses the network. It is not a part of the checker, and "agent-safe" never starts it.
+# It runs only for a person at a terminal, and stops inside Claude Code. This is a stop sign and not a lock.
 set -eu
 
 here() {
@@ -16,19 +19,40 @@ here() {
   ./install.sh
 }
 
-# "git switch" and "git pull --ff-only" stop if the other machine has own changes. Nothing is overwritten.
-remote() {
+# One open connection for each machine, in a private folder. The later steps use it, so they do not ask again.
+login() {
   hosts=${HOSTS-$(cat "$HOME/.config/agent-safe/hosts" 2>/dev/null || true)}
   [ -n "$hosts" ] || { echo 'STOP: no other machines. Use HOSTS="user@host", or write ~/.config/agent-safe/hosts' >&2; exit 2; }
+  links=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/as.XXXXXX")
+  trap logout EXIT
+  trap 'exit 130' INT TERM HUP
+  open="" bad=""
+  for h in $hosts; do
+    echo "== log in to $h"
+    if ssh -o ControlMaster=yes -o ControlPersist=600 -S "$links/%C" -- "$h" true; then open="$open $h"; else bad="$bad $h"; echo "   $h is skipped" >&2; fi
+  done
+}
+
+logout() {
+  for h in $open; do ssh -S "$links/%C" -O exit -- "$h" 2>/dev/null || true; done
+  rm -rf "$links"
+}
+
+# "git switch" and "git pull --ff-only" stop if the other machine has own changes. Nothing is overwritten.
+remote() {
   dir=${DIR:-Work/agent-safe-check}
   repo=${REPO:-https://github.com/shadreza/agent-safe-check.git}
   branch=${BRANCH:-$(git branch --show-current)}
-  bad=""
-  for h in $hosts; do
+  for h in $open; do
     echo "== $h"
-    ssh -t -- "$h" "set -e; cd; [ -d '$dir/.git' ] || git clone '$repo' '$dir'; cd '$dir'; git fetch origin; git switch '${branch:-main}'; git pull --ff-only; ./install.sh" || bad="$bad $h"
+    ssh -t -S "$links/%C" -- "$h" "set -e; cd; [ -d '$dir/.git' ] || git clone '$repo' '$dir'; cd '$dir'; git fetch origin; git switch '${branch:-main}'; git pull --ff-only; ./install.sh" || bad="$bad $h"
   done
   [ -z "$bad" ] || { echo "STOP: not installed on:$bad" >&2; exit 1; }
+}
+
+person_only() {
+  [ -t 0 ] || { echo "STOP: only a person can start this, at a terminal." >&2; exit 2; }
+  [ -z "${CLAUDECODE:-}" ] || { echo "STOP: this is a terminal of Claude Code. Open your own terminal." >&2; exit 2; }
 }
 
 # The shell reads all of main before it starts. So "git pull" can replace this file while it runs.
@@ -41,9 +65,9 @@ main() {
   done
   cd "$(dirname "$self")"
   case ${1:-all} in
-    all) git pull --ff-only; git push origin HEAD; here; remote ;;  # it stops at the first problem, so no machine gets a version that is not on GitHub
-    here) here ;;
-    remote) remote ;;
+    all) person_only; login; git pull --ff-only; git push origin HEAD; here; remote ;;  # it stops at the first problem, so no machine gets a version that is not on GitHub
+    here) person_only; here ;;
+    remote) person_only; login; remote ;;
     help | -h | --help) sed -n '2,/^set /s/^# \{0,1\}//p' agent-safe-sync ;;
     *) echo "STOP: use: agent-safe-sync [here|remote|help]" >&2; exit 2 ;;
   esac

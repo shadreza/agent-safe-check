@@ -29,7 +29,7 @@ agent-safe-sync      # from any folder: pushes your commits, then installs here 
 
 Decisions and vaults stay on each machine.
 
-The first time on a machine, run `./install.sh`. It puts `agent-safe-sync` on the PATH. This command uses the network. It is not a part of the checker.
+The first time on a machine, run `./install.sh`. It puts `agent-safe-sync` on the PATH. This command uses the network. It is not a part of the checker. It asks for each password at the start, and only a person can start it.
 
 | System | State |
 |---|---|

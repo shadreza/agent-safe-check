@@ -1,5 +1,6 @@
 """Tests of agent-safe-sync. A false "ssh" runs the command on this computer, in a false home folder, with a toy repository."""
 import os
+import pty
 import shutil
 import subprocess
 import tempfile
@@ -16,10 +17,18 @@ class Sync(unittest.TestCase):
         self.top = Path(tmp.name)
         for name in ("bin", "toy", "here"):
             (self.top / name).mkdir()
-        ssh = self.top / "bin/ssh"  # ssh -t -- HOST COMMAND. The home folder of a machine has its name.
-        ssh.write_text(f'#!/bin/sh\n[ "$1 $2" = "-t --" ] || exit 9\n[ "$3" != down ] || exit 255\nmkdir -p "{self.top}/$3"; HOME="{self.top}/$3" exec sh -c "$4"\n')
+        ssh = self.top / "bin/ssh"  # logs in, runs a command or logs out. The home folder of a machine has its name.
+        ssh.write_text(f'''#!/bin/sh
+step=login
+while [ "$1" != -- ]; do case $1 in -O) step=logout ;; -t) step=work ;; esac; shift; done
+echo "$step $2" >> "{self.top}/calls"
+[ $step != logout ] || exit 0
+[ "$2" != down ] || exit 255
+[ $step != login ] || exit 0
+mkdir -p "{self.top}/$2"; HOME="{self.top}/$2" exec sh -c "$3"
+''')
         ssh.chmod(0o755)
-        self.env = {**{k: v for k, v in os.environ.items() if k not in ("HOSTS", "DIR", "REPO", "BRANCH")}, "HOME": str(self.top / "here"),
+        self.env = {**{k: v for k, v in os.environ.items() if k not in ("HOSTS", "DIR", "REPO", "BRANCH", "CLAUDECODE")}, "HOME": str(self.top / "here"),
                     "PATH": f"{self.top / 'bin'}:{os.environ['PATH']}", "GIT_CONFIG_GLOBAL": "/dev/null"}
         self.git("init", "-q", "-b", "main")
         self.release("one")
@@ -31,14 +40,22 @@ class Sync(unittest.TestCase):
 
     def release(self, text):
         script = self.top / "toy/install.sh"
-        script.write_text(f'#!/bin/sh\necho {text} > "$HOME/installed"\n')
+        script.write_text(f'#!/bin/sh\necho {text} > "$HOME/installed"\necho "install ${{HOME##*/}}" >> "$HOME/../calls"\n')
         script.chmod(0o755)
         self.git("add", "install.sh")
         self.git("commit", "-q", "-m", text)
 
     def sync(self, *a, at=ROOT, **more):
         env = {**self.env, "REPO": str(self.top / "toy"), "DIR": "w/tool", **more}
-        return subprocess.run([str(at / "agent-safe-sync"), *a], cwd=self.top / "here", env=env, capture_output=True, text=True)
+        main, part = pty.openpty()  # a person has a terminal
+        try:
+            return subprocess.run([str(at / "agent-safe-sync"), *a], cwd=self.top / "here", env=env, stdin=part, capture_output=True, text=True, timeout=60)
+        finally:
+            os.close(main)
+            os.close(part)
+
+    def calls(self):
+        return (self.top / "calls").read_text().split("\n")[:-1]
 
     def installed(self, host):
         return (self.top / host / "installed").read_text().strip()
@@ -93,6 +110,31 @@ class Sync(unittest.TestCase):
         shutil.rmtree(self.top / "server.git")
         self.assertNotEqual(self.sync(at=link, HOSTS="a").returncode, 0)
         self.assertFalse((self.top / "here/installed").exists() or (self.top / "a/installed").exists())
+
+    def test_all_passwords_come_before_the_work(self):
+        run = self.sync(at=self.copy_of_the_tool(), HOSTS="a b")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.calls(), ["login a", "login b", "install here", "work a", "install a", "work b", "install b", "logout a", "logout b"])
+
+    def test_a_machine_without_login_gets_no_second_question(self):
+        run = self.sync("remote", HOSTS="down b", BRANCH="new")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertEqual(self.calls(), ["login down", "login b", "work b", "install b", "logout b"])
+
+    def test_logs_out_also_after_a_stop(self):
+        link = self.copy_of_the_tool()
+        shutil.rmtree(self.top / "server.git")
+        self.sync(at=link, HOSTS="a")
+        self.assertEqual(self.calls(), ["login a", "logout a"])
+
+    def test_only_a_person(self):
+        run = self.sync("remote", HOSTS="a", CLAUDECODE="1")
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("Claude Code", run.stderr)
+        run = subprocess.run([str(ROOT / "agent-safe-sync"), "remote"], env={**self.env, "HOSTS": "a"}, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("terminal", run.stderr)
+        self.assertFalse((self.top / "calls").exists())
 
     def test_help_and_unknown_word(self):
         self.assertIn("agent-safe-sync remote", self.sync("help").stdout)
