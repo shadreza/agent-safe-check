@@ -28,7 +28,7 @@ def tool_copy(folder, scanner):
     """A copy of the tool that accepts a different scanner. The real tool accepts only the fixed one."""
     folder = Path(folder)
     folder.mkdir()
-    for name in ("agent-safe", "VERSION", "install.sh", "SHA256SUMS"):
+    for name in ("agent-safe", "agent-safe-sync", "VERSION", "install.sh", "SHA256SUMS"):
         shutil.copy(ROOT / name, folder)
     for name in ("checker", "ci"):
         shutil.copytree(ROOT / name, folder / name, ignore=shutil.ignore_patterns("__pycache__"))

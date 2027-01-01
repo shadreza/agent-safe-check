@@ -34,10 +34,12 @@ install -m 755 "$TMP/betterleaks" "$DEST/betterleaks"
 echo "Installed the scanner Betterleaks $VERSION in $DEST"
 [ "${1:-}" != "--scanner-only" ] || exit 0
 
-LINK="$HOME/.local/bin/agent-safe"
 mkdir -p "$HOME/.local/bin"
-if [ -e "$LINK" ] && [ ! -L "$LINK" ]; then echo "STOP: $LINK exists, and it is not a link. Move it first." >&2; exit 2; fi
-ln -sfn "$here/agent-safe" "$LINK"
-echo "Installed the command agent-safe in $HOME/.local/bin"
+for name in agent-safe agent-safe-sync; do
+  LINK="$HOME/.local/bin/$name"
+  if [ -e "$LINK" ] && [ ! -L "$LINK" ]; then echo "STOP: $LINK exists, and it is not a link. Move it first." >&2; exit 2; fi
+  ln -sfn "$here/$name" "$LINK"
+  echo "Installed the command $name in $HOME/.local/bin"
+done
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "Add this line to ~/.bashrc or ~/.zshrc, then open a new terminal:"; echo '  export PATH="$HOME/.local/bin:$PATH"' ;; esac
 PATH="$HOME/.local/bin:$PATH" "$here/agent-safe" doctor

@@ -24,10 +24,12 @@ The last lines must all say `ok`. To examine the setup again, run `agent-safe do
 **Many machines?** Write the SSH name of each one on its own line in `~/.config/agent-safe/hosts`. Then one command installs or updates all of them, with the branch that you have here:
 
 ```sh
-make sync      # pushes your commits, then installs here and on the others. "make help" shows the smaller steps
+agent-safe-sync      # from any folder: pushes your commits, then installs here and on the others. "agent-safe-sync help" shows the smaller steps
 ```
 
 Decisions and vaults stay on each machine.
+
+The first time on a machine, run `./install.sh`. It puts `agent-safe-sync` on the PATH. This command uses the network. It is not a part of the checker.
 
 | System | State |
 |---|---|

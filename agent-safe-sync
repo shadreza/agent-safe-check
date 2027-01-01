@@ -1,0 +1,51 @@
+#!/bin/sh
+# Install or update agent-safe, on this machine and on your other machines. Run it from any folder.
+#
+#   agent-safe-sync           all of it: push your commits, then install the same version here and on your other machines
+#   agent-safe-sync here      this machine only: get the new commits of this branch, then install
+#   agent-safe-sync remote    your other machines only, over SSH: clone or update, then install the same branch
+#
+# Your machines: one name for SSH on each line of ~/.config/agent-safe/hosts, or HOSTS="user@one user@two".
+# DIR is the folder of the tool in the home folder of the other machine.
+#
+# This command uses the network. It is not a part of the checker, and "agent-safe" never starts it.
+set -eu
+
+here() {
+  git pull --ff-only
+  ./install.sh
+}
+
+# "git switch" and "git pull --ff-only" stop if the other machine has own changes. Nothing is overwritten.
+remote() {
+  hosts=${HOSTS-$(cat "$HOME/.config/agent-safe/hosts" 2>/dev/null || true)}
+  [ -n "$hosts" ] || { echo 'STOP: no other machines. Use HOSTS="user@host", or write ~/.config/agent-safe/hosts' >&2; exit 2; }
+  dir=${DIR:-Work/agent-safe-check}
+  repo=${REPO:-https://github.com/shadreza/agent-safe-check.git}
+  branch=${BRANCH:-$(git branch --show-current)}
+  bad=""
+  for h in $hosts; do
+    echo "== $h"
+    ssh -t -- "$h" "set -e; cd; [ -d '$dir/.git' ] || git clone '$repo' '$dir'; cd '$dir'; git fetch origin; git switch '${branch:-main}'; git pull --ff-only; ./install.sh" || bad="$bad $h"
+  done
+  [ -z "$bad" ] || { echo "STOP: not installed on:$bad" >&2; exit 1; }
+}
+
+# The shell reads all of main before it starts. So "git pull" can replace this file while it runs.
+main() {
+  # The folder of the tool. The command on the PATH is a link.
+  self=$0
+  while [ -L "$self" ]; do
+    link=$(readlink "$self")
+    case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+  done
+  cd "$(dirname "$self")"
+  case ${1:-all} in
+    all) git pull --ff-only; git push origin HEAD; here; remote ;;  # it stops at the first problem, so no machine gets a version that is not on GitHub
+    here) here ;;
+    remote) remote ;;
+    help | -h | --help) sed -n '2,/^set /s/^# \{0,1\}//p' agent-safe-sync ;;
+    *) echo "STOP: use: agent-safe-sync [here|remote|help]" >&2; exit 2 ;;
+  esac
+}
+main "$@"; exit
