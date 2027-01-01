@@ -329,7 +329,7 @@ class Review(test_checker.Case):
         for k, v in stay.items():
             self.assertIn(f"{k}={v}\n", out)
         self.write(".env.dev", text)
-        self.write("a.js", f"const auth_client_id = '{h(16)}';\n")
+        self.write("a.js", f"const auth_client_id = '{''.join(secrets.SystemRandom().sample('0123456789abcdef' * 2, 32))}';\n")  # each sign two times: always random enough for the scanner
         shutil.rmtree(self.repo / ".git", ignore_errors=True)
         run = self.copy("--leave-out")
         self.assertIn("ACCESS_TOKEN_EXPIRE_MINUTES=60\n", (self.out / ".env.dev").read_text())  # the last check accepts the file too

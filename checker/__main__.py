@@ -266,23 +266,25 @@ def move(a, work):
         print("The values are still in the vault.")
         return 1 if stay else 0
     data = flow.load(checker)
-    items, wanted, person, packages = moveout.plan(checker, moveout.values(moveout.folder(checker)), a.possible)
+    items, wanted, person, packages, envs = moveout.plan(checker, moveout.values(moveout.folder(checker)), a.possible)
     checker.values |= set(wanted.values())
     checker.prepare_hiding()
     name_ = lambda n: checker.hide(clean(n))  # noqa: E731
     now = moveout.fingerprint(items)
     late = a.apply and data.get("move") != now
     checker._save(flow.FILE, {**flow.load(checker), "move": now})
-    place = moveout.apply(checker, items, wanted) if a.apply and not late and items else None
+    place = moveout.apply(checker, items, wanted, envs) if a.apply and not late and items else None
     if place:
         checker._save(flow.FILE, {**flow.load(checker), "left": len(person) + packages})
         flow.note(checker, "moved")
     work.close()
-    print(f"{'Moved' if place else 'Can move'} out of the code: {sum(i['count'] for i in items):,} lines in {len(items):,} files, with {len(wanted):,} variables")
+    print(f"{'Moved' if place else 'Can move'} out of the project: {sum(i['count'] for i in items):,} lines in {len(items):,} files" + (f", with {len(wanted):,} variables" if items else ""))
     for i in items:
         print(f"    {name_(i['name'])} ({i['count']})")
-    if wanted:
-        print("  Variables: " + ", ".join(sorted(wanted)))
+    if wanted and items:
+        print("  Variables: " + ", ".join(sorted(wanted)[:40]) + (f" and {len(wanted) - 40} more" if len(wanted) > 40 else ""))
+    if envs:
+        print(f"  {len(envs)} settings files go to docker compose (env_file). Their secret lines go to a second file in the vault, and compose reads both. The public lines stay.")
     if person:
         print(f"\n  A person must change these places: {len(person):,}")
         by = {}
@@ -298,7 +300,8 @@ The values are in the vault, outside of the project. Only your user can read it:
 Start your program with them:  agent-safe run PROJECT -- COMMAND
 Go back:                       agent-safe move-out PROJECT --undo
 
-- Test the program now. Then look at the changes, and commit them.
+- Test the program now. Then look at the changes, and commit them.""" + ("""
+- Start docker compose with "agent-safe run" too. A server, or a person of your team, needs an own folder with these files, and SECRETS_DIR must have its path.""" if envs else "") + """
 - THE OLD SECRETS STILL WORK, and they can be in the Git history. Make new ones at the provider, and put them in the vault.
 - An agent that runs as your user can read the vault. Use a sandbox, or give the vault to a different user: sudo tools/lock-vault.sh""")
     elif items:

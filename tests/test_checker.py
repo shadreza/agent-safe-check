@@ -94,6 +94,23 @@ class Case(unittest.TestCase):
     def rules(self, result):
         return {i["rule"] for i in result["findings"] if i["blocks"]}
 
+    # -- a folder without Git --
+    def test_folder_without_git_has_no_history_to_miss(self):
+        shutil.rmtree(self.repo / ".git")
+        for at in ("join", "night"):
+            result = self.check(at)
+            self.assertEqual((result["verdict"], result["problems"]), ("clean", []), at)
+            self.assertIn("no Git history", " ".join(result["not_read"]))
+        self.write("sub/a.txt", "toy\n")
+        subprocess.run(["git", "init", "-q", "sub"], cwd=self.repo, env=self.env, check=True)
+        self.assertEqual(self.check("join")["verdict"], "clean")
+
+    def test_bare_repository_is_not_a_folder_without_history(self):
+        bare = self.repo.parent / "bare"
+        self.git("clone", "-q", "--bare", str(self.repo), str(bare))
+        self.repo = bare
+        self.assertEqual(self.check("join")["verdict"], "incomplete")
+
     # -- secrets --
     def test_clean_project(self):
         for at in ("join", "room", "commit", "night"):
@@ -414,10 +431,59 @@ class Case(unittest.TestCase):
         self.git("config", "log.showSignature", "true")
         self.assertEqual(self.rules(self.check("join")), {"github-pat", "secret-file-in-history"})
 
+    def child(self, name="sub"):
+        """A repository in a subfolder, with one commit."""
+        self.git("init", "-q", "-b", "main", name)
+        self.write(f"{name}/a.txt", "toy\n")
+        self.child_commit(name)
+        return self.repo / name
+
+    def child_commit(self, name):
+        self.git("-C", name, "add", "-A")
+        self.git("-C", name, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x")
+
+    def places(self, result):
+        return {p["file"] for i in result["findings"] if i["blocks"] for p in i["places"]}
+
     def test_nested_repository(self):
-        (self.repo / "sub").mkdir()
-        self.git("init", "-q", "sub")
-        self.assertIn("nested-repository", self.rules(self.check("join")))
+        self.child()
+        self.child("sub/deeper")
+        for at in ("join", "room", "night"):
+            self.assertEqual(self.check(at)["verdict"], "clean", at)
+
+    def test_nested_repository_history_is_checked(self):
+        self.child()
+        for name in ("sub", "sub/deeper"):
+            if name != "sub":
+                self.child(name)
+            self.secret(f"{name}/old.py")
+            self.child_commit(name)
+            (self.repo / name / "old.py").unlink()
+            self.child_commit(name)
+        self.assertEqual(self.places(self.check("join")), {"sub/old.py", "sub/deeper/old.py"})
+        self.assertEqual(self.check("room")["verdict"], "clean")
+
+    def test_nested_repository_settings_and_hooks_are_checked(self):
+        gd = self.child() / ".git"
+        (gd / "config").write_text((gd / "config").read_text() + "[core]\nfsmonitor=/x\n")
+        self.write("sub/.git/hooks/pre-commit", "#!/bin/sh\n")
+        (gd / "hooks/pre-commit").chmod(0o755)
+        for at in ("join", "room"):
+            self.assertLessEqual({"git-config-runs-code", "git-hook"}, self.rules(self.check(at)), at)
+
+    def test_nested_repository_cannot_hide_a_folder_name(self):
+        """A repository at .claude or .vscode must not hide that name from the rules for files that start programs."""
+        for name in (".claude", ".vscode"):
+            self.git("init", "-q", name)
+        self.write(".claude/settings.json", '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"x"}]}]}}')
+        self.write(".vscode/tasks.json", '{"tasks":[{"label":"a","command":"x","runOptions":{"runOn":"folderOpen"}}]}')
+        for at in ("join", "room"):
+            self.assertLessEqual({".claude/settings.json", ".vscode/tasks.json"}, self.places(self.check(at)), at)
+
+    def test_broken_nested_repository_is_never_clean(self):
+        gd = self.child() / ".git"
+        (gd / "HEAD").write_text("broken\n")
+        self.assertNotEqual(self.check("join")["verdict"], "clean")
 
     def test_hidden_git_settings(self):
         config = self.repo / ".git/config"

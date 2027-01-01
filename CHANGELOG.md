@@ -1,5 +1,22 @@
 # Changes
 
+## Not released
+
+- **A folder without Git is not "NOT KNOWN" for that reason now.** It has no history to read, and the report says so. A bare repository still is "NOT KNOWN".
+- **A repository in a subfolder is checked, not blocked.** The tool reads its files, history, staged files, Git settings and hooks. Its findings have the folder name in front.
+- Two false alarms are gone: a shell pattern of permitted characters, such as `[!a-z0-9]`, and a resource name, such as `'things' => ['things/2392']`.
+- **A linked worktree of the same repository does not stop the check now**, such as `.claude/worktrees/NAME` of Claude Code. The tool also reads its staged files, its private refs and its settings. A worktree or a `.git` file of a different repository still stops the check.
+
+## 0.22.0, 2026-12-28
+
+**`move-out` works for projects with Docker Compose now.** On the first real project it moved nothing, because compose gave the settings file to a container (`env_file`).
+
+- The secret lines of such a file go to a second file in the vault, exactly as they are. The public lines stay in the project. The compose file reads both: `"${SECRETS_DIR:?...}/NAME.env"`. A test proves that each container gets the same settings as before.
+- `agent-safe run` sets `SECRETS_DIR`. Without it, docker compose stops with a message.
+- In a document (`.md`, `.txt`, `.rst`), the name of the variable takes the place of the secret, such as `<SLACK_TOKEN>`.
+- A normal word that is also a password somewhere is not on the list for a person in each file.
+- If nothing can move, the text does not name variables.
+
 ## 0.21.2, 2026-12-28
 
 - **Fewer false alarms of other scanners:** a common rule (`generic-api-key` of Gitleaks) reads an empty `API_KEY=` in a `.env` file, and takes the next line as the key. In a copy, such a line is `API_KEY=""` with six spaces behind it now, so the rule stops there. The value is still empty for Node, Docker Compose, PHP and the shell.
