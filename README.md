@@ -21,6 +21,14 @@ cd agent-safe-check
 
 The last lines must all say `ok`. To examine the setup again, run `agent-safe doctor`.
 
+**Many machines?** Write the SSH name of each one on its own line in `~/.config/agent-safe/hosts`. Then one command installs or updates all of them, with the branch that you have here:
+
+```sh
+make everywhere      # this machine and the others. "make install" is this one only, "make remote" the others only
+```
+
+Push your commits first. Decisions and vaults stay on each machine.
+
 | System | State |
 |---|---|
 | Linux x86_64 | Tested |
