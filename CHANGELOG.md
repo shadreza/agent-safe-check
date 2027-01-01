@@ -4,6 +4,10 @@
 
 - **The tool remembers your decisions as lessons:** `agent-safe lessons`. It counts the rule, the kind of file and the place, and shows which rule gives many false alarms. It saves no name, path or value. The lessons change no answer: each finding blocks until a person decides.
 
+## Not released
+
+- `agent-safe-sync` asks for each password at the start, then works alone. It runs only for a person at a terminal, and stops inside Claude Code.
+
 ## 0.23.0, 2027-01-02
 
 - **One command installs or updates the tool on all your machines:** `agent-safe-sync`, from any folder. It pushes your commits first, and uses SSH. The names of the machines are in a file outside this repository.
