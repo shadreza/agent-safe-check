@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PINS = Path(__file__).with_name("scanner.sha256")
 LIST = ROOT / "SHA256SUMS"
-PARTS = ("agent-safe", "install.sh", "VERSION", "checker/**/*", "ci/**/*")
+PARTS = ("agent-safe", "agent-safe-sync", "install.sh", "VERSION", "checker/**/*", "ci/**/*")
 _locked = False
 
 

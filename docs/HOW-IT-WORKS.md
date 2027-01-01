@@ -71,6 +71,8 @@ A `.env` file with public values only does not block. The tool reads each line, 
 | `checker/report.py` | The page and the table |
 | `checker/live.py` | The live view, and the record of the steps |
 | `checker/review.py` | The questions for a person: the closed page, and the answers |
+| `checker/accept.py` | The screen where a person decides about each finding |
+| `checker/learn.py` | The lessons from decisions: numbers only. No answer depends on them |
 | `checker/packages.py` | Is a file the code of other people? |
 | `checker/guide.py` | Decides the one best next step. It only thinks: it reads and writes nothing |
 | `checker/menu.py` | The terminal app, and the screen with the next step. It only starts the normal commands |
@@ -144,6 +146,10 @@ Give a test value when the program starts, for example `NAME=value command`. Do 
 
 Each finding has an ID, made from the value and a random key. The key is on your laptop, in `~/.local/share/agent-safe`.
 So nobody can use an ID to guess a password. If the value changes, the ID changes, and a person must decide again.
+
+Each decision is also a lesson. The tool counts the form of the finding: the rule, the kind of file and the place, such as `generic-password, py, test`.
+`agent-safe lessons` shows the numbers. If one form is a false alarm many times, a person looks at that rule.
+**The lessons never change an answer.** The tool does not unblock a finding or change a rule by itself. If it did, somebody could teach it to ignore a real key.
 
 ## Traps in the scanner, and our answer
 

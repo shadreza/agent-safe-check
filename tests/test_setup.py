@@ -33,6 +33,7 @@ class Setup(unittest.TestCase):
         self.assertIn("correct hash", run.stderr)
         self.assertFalse((self.home / ".local/share/agent-safe/bin/betterleaks").exists())
         self.assertFalse((self.home / ".local/bin/agent-safe").exists())
+        self.assertFalse((self.home / ".local/bin/agent-safe-sync").exists())
 
     def test_doctor_without_scanner_fails(self):
         run = self.run_it(ROOT / "agent-safe", "doctor")

@@ -132,7 +132,17 @@ Do it in this order:
 
 ## 4. Close a false finding
 
-Look at the place first. If it is not a secret, record it:
+Look at the place first. Then start this command in your own terminal:
+
+```sh
+agent-safe decide PROJECT
+```
+
+It shows each open finding, with its place and its line. You say: leave it blocked, a false alarm, for tests only, or cancelled.
+The first choice is always "leave it blocked". At the end, you give a name and a reason, and nothing is saved before this.
+The menu has the same step: "Decide about the findings".
+
+With an ID, the command does not ask:
 
 ```sh
 agent-safe decide PROJECT ID --status false-positive --owner NAME --reason "A test value"
@@ -246,7 +256,9 @@ Now Git checks the staged files before each commit. A person can skip this check
 | `agent-safe check PROJECT --at commit` | The staged files |
 | `agent-safe check PROJECT --at pr --base origin/main` | The files, and the new commits |
 | `agent-safe snapshot PROJECT`, then `check --at agent` | Before and after an agent works: which files that can start a program did it change? |
-| `agent-safe decide PROJECT ID ...` | Record a decision |
+| `agent-safe decide PROJECT` | Look at each open finding, and decide |
+| `agent-safe lessons` | What your decisions say about the rules of the tool. Numbers only |
+| `agent-safe decide PROJECT ID ...` | Record a decision without questions |
 | `agent-safe install-hook PROJECT` | Check each commit |
 | `agent-safe doctor` | Examine the setup |
 

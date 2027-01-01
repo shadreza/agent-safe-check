@@ -2,7 +2,7 @@
 
 - It starts only our own program, with a list of words and without a shell. So a path cannot become a command.
 - It never asks for a password or a key of the project. For the review page, a person chooses a new password.
-- It cannot close a finding. That needs "agent-safe decide", with a name and a reason.
+- It cannot close a finding itself. It starts "agent-safe decide", where a person gives an answer, a name and a reason.
 """
 import os
 import select
@@ -430,6 +430,9 @@ def project(screen, folder):
             good = bring(screen, folder)
         elif choice == "move":
             good = move(screen, folder, info)
+        elif choice == "decide":
+            good = start(["decide", folder]) in (0, 1, 2)  # 2: a part did not run, or this is not a person. The reason is above
+            input("\n  Enter: go back to the project ")
         elif choice == "test":
             test(screen, folder)
         elif choice == "lists":

@@ -20,7 +20,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import advice, inside, integrity, judge, live, readers, rules
+from . import advice, inside, integrity, judge, learn, live, readers, rules
 
 CONFIG = Path(__file__).with_name("scanner.toml").resolve()
 # The checker does not read these folders, except for files that Git tracks.
@@ -243,9 +243,15 @@ class Checker:
         if not owner.strip() or not reason.strip() or not 1 <= days <= 365:
             raise Incomplete("Give an owner, a reason, and 1 to 365 days.")
         data = self._json(self.decisions)
+        before = {fid: data[fid].get("status") for fid in ids if isinstance(data.get(fid), dict)}
         until = (dt.date.today() + dt.timedelta(days=days)).isoformat()
         data.update({fid: dict(status=status, owner=owner, reason=reason, until=until) for fid in ids})
         self._save(self.decisions, data)
+        try:
+            shapes = self._json(learn.SHAPES)
+            learn.remember(home(), {fid: shapes[fid] for fid in ids if isinstance(shapes.get(fid), str)}, status, before)
+        except (OSError, Incomplete):
+            pass  # the decision is saved. The lessons are only a help
 
     # ---- safe git ---------------------------------------------------------------
     def git(self, *args, ok=(0,), stdin=None):
@@ -705,11 +711,16 @@ class Checker:
         if inner.git_dir() is None or inner.git_dir().resolve() != inner.root / ".git":
             raise Incomplete(f"{start}: this Git folder is broken. Its history was not checked.")
         inner.mark_builds()
+        # The files were read here also. A finding about a file has the file name in its ID, so it would come two times.
+        here = {(i["rule"], p["file"], p.get("line")) for i in self.found.values() if i["kind"] != "secret"
+                for p in i["places"] if not p.get("commit")}
         for fid, item in inner.found.items():
             for place in item["places"]:
+                if item["kind"] != "secret" and not place.get("commit") and (item["rule"], f"{rel}/{place['file']}", place.get("line")) in here:
+                    continue
                 self.add(fid, item["kind"], item["rule"], item["severity"], item["message"],
                          dict(place, file=f"{rel}/{place['file']}"), item["sure"])
-            if item.get("build"):
+            if item.get("build") and fid in self.found:
                 self.found[fid]["build"] = item["build"]
         self.values |= inner.values
         self.quiet |= inner.quiet
@@ -1246,8 +1257,9 @@ class Checker:
         self.long_lists()
         self.large_files()
         self.merge({i for i, item in self.found.items() if i in decisions and self.valid(decisions[i], item["kind"])})
-        known = self._json("known.json")
+        known, shapes = self._json("known.json"), self._json(learn.SHAPES)
         for item in self.found.values():
+            shapes[item["id"]] = learn.form(item)  # before a name is hidden
             known[item["id"]] = item["kind"]
             d = decisions.get(item["id"])
             valid = d is not None and self.valid(d, item["kind"])
@@ -1255,6 +1267,7 @@ class Checker:
             item["owner"] = clean(d["owner"]) if valid else None
             item["blocks"] = item["severity"] == "block" and not valid
         self._save("known.json", known)
+        self._save(learn.SHAPES, shapes)
         self.lines_of = {fid: [(p["file"], p.get("line")) for p in item["places"]] for fid, item in self.found.items()}  # before a name is hidden
         for item in self.found.values():
             item["places"].sort(key=lambda p: (bool(p.get("commit")), p.get("date") or "", p["file"], p.get("line") or 0, p.get("commit") or ""))

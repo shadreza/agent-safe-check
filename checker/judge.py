@@ -760,6 +760,21 @@ def human_text(value):
     return not any(c.isdigit() for c in value) and (" " in value.strip() or value.isalpha() and (len(value) <= 14 or not value.isascii()))
 
 
+# The text of a form, such as "Please enter password" or "Forgot Password?". Each word must be on this list, so "blue horse password" is not such a text.
+FORM_WORD = r"(?:please|enter|type|repeat|re-?enter|re-?type|confirm|verify|forgot|forgotten|reset|change|choose|create|set|show|hide|your|the|a|new|old|current|again|is|required|invalid|wrong|incorrect)"
+FORM_TEXT = re.compile(rf"(?:{FORM_WORD}\s+){{1,4}}(?:{PASSWORD_WORD})(?:\s+{FORM_WORD}){{0,3}}\s*[?!:.*]?", re.I)
+ESCAPED = re.compile(r"\\u([0-9a-fA-F]{4})")
+
+
+def form_text(value):
+    """A label of a form. Also one in other letters with at most one digit, such as "second password" in Japanese, and also if the code writes it as \\u30d1."""
+    plain = ESCAPED.sub(lambda m: chr(int(m.group(1), 16)), value).strip()
+    if FORM_TEXT.fullmatch(plain):
+        return True
+    rest = re.sub(PASSWORD_WORD, "", plain, flags=re.I)
+    return rest != plain and len(rest) <= 6 and len(re.findall(r"\d", rest)) <= 1 and not re.search(r"[!-/:-~]", plain)
+
+
 def label(rule, match, value, file):
     """True if a hit of a normal rule is only a label or a number, not a secret. The report lists the place of each one."""
     if rule in ("basic-auth-header", "basic-auth-weak"):
@@ -778,6 +793,8 @@ def label(rule, match, value, file):
     if "${" in match and re.match(r"\+?[a-z-]+\}$", value):
         return True  # the end of ${NAME:+text} in a script
     if re.fullmatch(r"[~^]?\d+(?:\.\d+)+", value) or is_placeholder(value):
+        return True
+    if form_text(value):
         return True
     if not re.search(r"[!-~]", value):
         return True  # a word in a language with other letters

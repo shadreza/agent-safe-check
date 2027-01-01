@@ -28,7 +28,7 @@ def tool_copy(folder, scanner):
     """A copy of the tool that accepts a different scanner. The real tool accepts only the fixed one."""
     folder = Path(folder)
     folder.mkdir()
-    for name in ("agent-safe", "VERSION", "install.sh", "SHA256SUMS"):
+    for name in ("agent-safe", "agent-safe-sync", "VERSION", "install.sh", "SHA256SUMS"):
         shutil.copy(ROOT / name, folder)
     for name in ("checker", "ci"):
         shutil.copytree(ROOT / name, folder / name, ignore=shutil.ignore_patterns("__pycache__"))
@@ -493,6 +493,16 @@ class Case(unittest.TestCase):
         self.write(".vscode/tasks.json", '{"tasks":[{"label":"a","command":"x","runOptions":{"runOn":"folderOpen"}}]}')
         for at in ("join", "room"):
             self.assertLessEqual({".claude/settings.json", ".vscode/tasks.json"}, self.places(self.check(at)), at)
+
+    def test_nested_repository_file_is_one_finding(self):
+        """The top project and the check of the child both see the file. A person must decide it one time only."""
+        self.child()
+        self.secret("sub/.env", "API_TOKEN={}\n")
+        self.write("sub/package.json", '{"scripts":{"postinstall":"node x.js"}}\n')
+        found = self.check("join")["findings"]
+        seen = [(i["rule"], p["file"], p.get("line")) for i in found for p in i["places"] if i["kind"] != "secret"]
+        self.assertTrue(seen)
+        self.assertEqual(len(seen), len(set(seen)), seen)
 
     def test_broken_nested_repository_is_never_clean(self):
         gd = self.child() / ".git"

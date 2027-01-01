@@ -81,6 +81,9 @@ def items(info, first):
     if check.get("sure") or info.get("moved"):
         out.append(item("move", "Move the secrets out", "Shows how each secret can leave the code and become a variable, and then asks you. The real values are saved in a vault first.", changes="Your project changes only after a second yes. You can undo it.", time=about(check.get("seconds"), "Like a check"),
                         then="You test the program. After this, the project itself is cleaner, not only a copy."))
+    if (check.get("sure") or check.get("possible")) and not info["leftover"] and first != "done":  # the menu has one number key for each step
+        out.append(item("decide", "Decide about the findings", "Shows each finding, and asks: a false alarm, a test value, cancelled, or leave it blocked?", time=about(check.get("seconds"), "Like a check") + ", and your answers",
+                        then="A finding that you accepted does not block any more."))
     if info.get("moved"):
         out.append(item("test", "Test the program", "Shows the command that starts your program with the moved secrets.", then="You say if it works. If not, you can undo the move."))
     if check:

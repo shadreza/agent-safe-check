@@ -61,6 +61,7 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 30. `move-out` reads `env_file` as one path or as a list of paths. With a variable in the path, `[a, b]` or an anchor, a person must do it. The locked vault does not work with docker compose, because its program runs as a different user.
 31. If a linked worktree of the project is outside the project folder, its files, its staged files, its private refs and its own settings (`config.worktree`) are not read.
 32. A folder without Git has no history to read. The report says so. A repository in a subfolder is checked with `check` and `report` as a project of its own, and the decisions of the top project apply. A submodule, a bare repository and a broken Git folder still block.
+33. The text of a form, such as `Please enter password` or `Confirm Password`, is a label in each file. If a real password is such a text, it is not found.
 
 ## What it does not do
 
@@ -68,6 +69,7 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 2. It does not look for old packages or for mistakes in the code. Use Trivy and Semgrep for this.
 3. It does not replace a sandbox. A "YES" is about files, not about the actions of an agent.
 4. It does not protect against a program that already runs as your user. Such a program can also change this tool, and then the tool can lie about itself.
+   It can also write a decision. `agent-safe decide` without an ID needs a terminal and stops inside Claude Code, but this is a stop sign and not a lock. So also forbid `agent-safe decide` in the settings of your agent.
 5. It can close the network on Linux only, and not on each Linux system. The first lines of the live view and the report say if it is closed.
    The lock does not close a socket file on the same computer, such as the one of Docker, and the root user can open it again. So do not run this tool as root.
 6. If a project has an active Python environment, close it first (`deactivate`). A bad project can put a false `agent-safe` in it.

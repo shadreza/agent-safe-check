@@ -2,6 +2,13 @@
 
 ## Not released
 
+- **The tool remembers your decisions as lessons:** `agent-safe lessons`. It counts the rule, the kind of file and the place, and shows which rule gives many false alarms. It saves no name, path or value. The lessons change no answer: each finding blocks until a person decides.
+
+## 0.23.0, 2027-01-02
+
+- **One command installs or updates the tool on all your machines:** `agent-safe-sync`, from any folder. It pushes your commits first, and uses SSH. The names of the machines are in a file outside this repository.
+- **A person can decide about findings on a screen now:** `agent-safe decide PROJECT`, or "Decide about the findings" in the menu. It shows each finding with its line, but without its value. Enter alone accepts nothing.
+- Fewer false alarms: the text of a form, such as `Please enter password`, in each file. Before, this worked only in a translation file.
 - Fewer false alarms: translation texts in a file such as `src/i18n.js`, and branch names in the list that `git fetch` writes.
 - **A folder without Git is not "NOT KNOWN" for that reason now.** It has no history to read, and the report says so. A bare repository still is "NOT KNOWN".
 - **A repository in a subfolder is checked, not blocked.** The tool reads its files, history, staged files, Git settings and hooks. Its findings have the folder name in front.
