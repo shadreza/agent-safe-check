@@ -2,6 +2,8 @@
 
 ## Not released
 
+- **A person can decide about findings on a screen now:** `agent-safe decide PROJECT`, or "Decide about the findings" in the menu. It shows each finding with its line, but without its value. Enter alone accepts nothing.
+- Fewer false alarms: the text of a form, such as `Please enter password`, in each file. Before, this worked only in a translation file.
 - Fewer false alarms: translation texts in a file such as `src/i18n.js`, and branch names in the list that `git fetch` writes.
 - **A folder without Git is not "NOT KNOWN" for that reason now.** It has no history to read, and the report says so. A bare repository still is "NOT KNOWN".
 - **A repository in a subfolder is checked, not blocked.** The tool reads its files, history, staged files, Git settings and hooks. Its findings have the folder name in front.

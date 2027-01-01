@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import bringback, cleancopy, doctor, fixpage, flow, integrity, live, menu, moveout, readers, report, review
+from . import accept, bringback, cleancopy, doctor, fixpage, flow, integrity, live, menu, moveout, readers, report, review
 from .core import HOOK, Checker, Incomplete, clean
 
 EXIT = {"clean": 0, "blocked": 1, "incomplete": 2}
@@ -21,7 +21,7 @@ HELP = """which command do I need?
   You want the next step for a project         agent-safe open PROJECT
   You want the report with a Fix button        agent-safe fix PROJECT
   You cannot repair everything today           agent-safe clean-copy PROJECT
-  A finding is wrong, or its key is cancelled  agent-safe decide PROJECT ID ...
+  A finding is wrong, or its key is cancelled  agent-safe decide PROJECT
   An agent worked in a clean copy              agent-safe bring-back PROJECT
   The secrets must leave the code              agent-safe move-out PROJECT
   Start a program with the moved secrets       agent-safe run PROJECT -- COMMAND
@@ -57,7 +57,7 @@ def begin(a, big=True, logo=True):
         screen.past = flow.times(Checker(a.project), a.cmd == "clean-copy")
     except Incomplete:
         pass  # the check says what is wrong
-    screen.name = {"move-out": "MOVE THE SECRETS OUT", "bring-back": "BRING THE WORK BACK", "clean-copy": "MAKE A CLEAN COPY", "report": "CHECK THE PROJECT"}.get(a.cmd, "agent-safe")
+    screen.name = {"move-out": "MOVE THE SECRETS OUT", "bring-back": "BRING THE WORK BACK", "clean-copy": "MAKE A CLEAN COPY", "report": "CHECK THE PROJECT", "decide": "DECIDE ABOUT THE FINDINGS"}.get(a.cmd, "agent-safe")
     changed = integrity.changed_files()
     facts = [(True, "Reads only", "It does not change your project, and it starts no program of it"),
              (True, "Network off", "The system closed it for this program and the scanner") if off else
@@ -426,12 +426,12 @@ def main():
     m.add_argument("project")
     s = sub.add_parser("snapshot", help="record the run-later files before an agent starts")
     s.add_argument("project")
-    d = sub.add_parser("decide", help="record a person's decision about one finding")
+    d = sub.add_parser("decide", help="a person decides about the findings, one after the other. With an ID: record one decision")
     d.add_argument("project")
-    d.add_argument("id", nargs="+", help="one or more IDs with the same reason")
-    d.add_argument("--status", required=True)
-    d.add_argument("--owner", required=True)
-    d.add_argument("--reason", required=True)
+    d.add_argument("id", nargs="*", help="one or more IDs with the same reason. Without an ID, the tool shows each finding and asks")
+    d.add_argument("--status")
+    d.add_argument("--owner")
+    d.add_argument("--reason")
     d.add_argument("--days", type=int, default=90)
     d.add_argument("--name", help="project name in the team decision folder (AGENT_SAFE_TEAM_DIR)")
     h = sub.add_parser("install-hook", help="add the commit check to a project")
@@ -448,6 +448,10 @@ def main():
         return 2
     if a.cmd == "open" and not all(map(live.is_terminal, (sys.stdin, sys.stdout, sys.stderr))):
         ap.error("open needs a terminal. For a program, use report or clean-copy")
+    if a.cmd == "decide" and a.id and None in (a.status, a.owner, a.reason):
+        ap.error("with an ID, decide needs --status, --owner and --reason")
+    if a.cmd == "decide" and not a.id and (a.status or a.owner or a.reason):
+        ap.error("--status, --owner and --reason need an ID. Without an ID, the tool asks for them")
     if a.cmd == "doctor":
         return doctor.main()
     if a.cmd == "check" and (a.at == "pr") != bool(a.base):
@@ -474,6 +478,11 @@ def main():
             if not command:
                 raise Incomplete("Write the program behind --, for example: agent-safe run PROJECT -- npm start")
             moveout.run(Checker(a.project), command)
+        if a.cmd == "decide" and not a.id:
+            accept.person_only()
+            a.plain = False
+            work = begin(a, logo=False)
+            return accept.main(Checker(a.project, a.name, work=work), work)
         if a.cmd in ("clean-copy", "check", "report", "bring-back", "move-out"):
             work = begin(a, big=a.cmd not in ("bring-back", "move-out") and (a.cmd != "check" or a.at in ("join", "night")), logo=not getattr(a, "quiet_next", False))  # the menu showed the logo before
         if a.cmd == "clean-copy":

@@ -159,6 +159,17 @@ class Reader(unittest.TestCase):
                 still += [(reader, v.rule) for v in judge.read(text.format(value), file) if value in v.value]
         self.assertEqual(still, [])
 
+    def test_text_of_a_form_is_a_label_in_each_file(self):
+        """The same texts as in a translation file, but in a test or in a page."""
+        japanese = "\u7b2c2\u30d1\u30b9\u30ef\u30fc\u30c9"
+        escaped = japanese.encode("unicode_escape").decode()
+        hit = lambda value: judge.check_hit("generic-password", f"PASSWORD: '{value}',", value, "src/a.py")  # noqa: E731
+        for value in ("Forgot Password?", "Please enter password", "Confirm Password", "Enter your new password again", japanese, escaped):
+            self.assertIsNone(hit(value), value)
+        for value in ("blue horse password", "Password" + key(6), "enter " + key(10), "confirm password " + key(8), japanese + key(6), japanese + "2024",
+                      escaped + "2024", escaped + "!x", "\\u0041\\u0062" + key(8)):
+            self.assertIsNotNone(hit(value), value)
+
     def test_normal_text_gives_no_alarm(self):
         for file, text in NORMAL.items():
             found = [v.rule for v in judge.read(text, file) if v.level != "weak"]
