@@ -21,7 +21,7 @@ from tests.test_judge import human, key
 class Same(unittest.TestCase):
     def test_class_has_each_rule_about_a_name(self):
         """If somebody adds a rule that looks at the name of a file, name_class() must know it, or equal files get a wrong result."""
-        known = {"TEST_FOLDER", "TEST_PATH", "TRANSLATION", "RANDOM_IS_NORMAL", "CHAT"}
+        known = {"TEST_FOLDER", "TEST_PATH", "TRANSLATION", "RANDOM_IS_NORMAL", "CHAT", "FETCH_LIST"}
         used, plain = set(), set()
         for name in ("judge", "forms"):
             tree = ast.parse((ROOT / f"checker/{name}.py").read_text())

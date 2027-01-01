@@ -2,6 +2,7 @@
 
 ## Not released
 
+- Fewer false alarms: translation texts in a file such as `src/i18n.js`, and branch names in the list that `git fetch` writes.
 - **A folder without Git is not "NOT KNOWN" for that reason now.** It has no history to read, and the report says so. A bare repository still is "NOT KNOWN".
 - **A repository in a subfolder is checked, not blocked.** The tool reads its files, history, staged files, Git settings and hooks. Its findings have the folder name in front.
 - Two false alarms are gone: a shell pattern of permitted characters, such as `[!a-z0-9]`, and a resource name, such as `'things' => ['things/2392']`.

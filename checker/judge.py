@@ -30,7 +30,9 @@ TEST_PATH = re.compile(r"(^|/)(tests?|spec|specs|__tests__|e2e|cypress|playwrigh
 
 TEST_FOLDER = re.compile(r"(^|/)(tests?|spec|specs|__tests__|e2e|cypress|playwright)/", re.I)
 # In these files, "password" is a word for a person. The file type counts too: src/messages/mailer.py is a program.
+FETCH_LIST = re.compile(r"(?:^|/)\.git/(?:.*/)?FETCH_HEAD$")  # the list that "git fetch" writes
 TRANSLATION = re.compile(r"(^|/)(lang|langs|languages?|locales?|i18n|l10n|translations?)/.*\.(json|ya?ml|php|js|ts|xml|properties|ini|toml|txt)$|(^|/)messages[\w.-]*\.(json|ya?ml|properties|xlf)$"
+                         r"|(^|/)(i18n|l10n|locales?|translations?)\.(json|js|ts)$"
                          r"|\.(po|pot|arb|resx|strings|xlf|xliff)$|(^|/)strings\.xml$", re.I)
 
 PASSWORD_WORD = (r"pass[ _-]?words?|passwd|pass[ _-]?codes?|pass[ _-]?phrases?|passwort|kennwort|mot de passe|contrase[nñ]a|senha"
@@ -707,6 +709,8 @@ def read(text, file, old=None, deadline=None):
 
     if text.startswith("#!") and "." not in file.rsplit("/", 1)[-1]:
         file += ".sh"  # a program without a name ending
+    if FETCH_LIST.search(file):
+        text = re.sub(r"(\tbranch )'[^'\n]*'( of )", r"\1''\2", text)  # a branch name is not a sentence. The address stays
     lines = text.split("\n")
     if old is not None:
         lines = news(lines, old)
@@ -777,6 +781,8 @@ def label(rule, match, value, file):
         return True
     if not re.search(r"[!-~]", value):
         return True  # a word in a language with other letters
+    if TRANSLATION.search(file) and not value.isascii() and not re.search(r"[A-Za-z]", value):
+        return True  # such a word with a number, such as "second password" in Japanese
     if human_text(value) and (TRANSLATION.search(file) or re.search(r"[\"'][^\"'\n]*\s[^\"'\n]*[\"']\s*(?::|=>)", match)):
         return True  # a translation, or the name is a sentence: "Confirm password": "..."
     return bool(re.fullmatch(r"[a-z]+(?:[_-][a-z]+)*", value) and re.search(r"_(?:TABLE|FIELD|COLUMN|NAME|DRIVER|TYPE)\b", match))
@@ -869,7 +875,7 @@ def name_class(file):
     Each rule that looks at a name must be in here. A test compares this list with the code."""
     from . import rules
     last = file.rsplit("/", 2)[-2:]
-    return (*last, *(bool(rule.search(file)) for rule in (TEST_FOLDER, TEST_PATH, TRANSLATION, RANDOM_IS_NORMAL, forms.CHAT)), file.startswith(".git/"), file.startswith("("), rules.must_be_text(file))
+    return (*last, *(bool(rule.search(file)) for rule in (TEST_FOLDER, TEST_PATH, TRANSLATION, RANDOM_IS_NORMAL, forms.CHAT, FETCH_LIST)), file.startswith(".git/"), file.startswith("("), rules.must_be_text(file))
 
 
 def check_hit(rule, match, value, file):
