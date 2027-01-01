@@ -24,7 +24,7 @@ The last lines must all say `ok`. To examine the setup again, run `agent-safe do
 **Many machines?** Write the SSH name of each one on its own line in `~/.config/agent-safe/hosts`. Then one command installs or updates all of them, with the branch that you have here:
 
 ```sh
-make everywhere      # this machine and the others. "make install" is this one only, "make remote" the others only
+make install-all      # this machine and the others. "make install" is this one only, "make install-remote" the others only
 ```
 
 Push your commits first. Decisions and vaults stay on each machine.

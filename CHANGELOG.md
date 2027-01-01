@@ -2,7 +2,7 @@
 
 ## 0.23.0, 2027-01-02
 
-- **One command installs or updates the tool on all your machines:** `make everywhere`. It uses SSH. The names of the machines are in a file outside this repository.
+- **One command installs or updates the tool on all your machines:** `make install-all`. It uses SSH. The names of the machines are in a file outside this repository.
 - **A person can decide about findings on a screen now:** `agent-safe decide PROJECT`, or "Decide about the findings" in the menu. It shows each finding with its line, but without its value. Enter alone accepts nothing.
 - Fewer false alarms: the text of a form, such as `Please enter password`, in each file. Before, this worked only in a translation file.
 - Fewer false alarms: translation texts in a file such as `src/i18n.js`, and branch names in the list that `git fetch` writes.

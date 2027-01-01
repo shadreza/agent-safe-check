@@ -44,31 +44,31 @@ class Make(unittest.TestCase):
         return (self.top / host / "installed").read_text().strip()
 
     def test_new_machine_then_update(self):
-        run = self.make("remote", "HOSTS=a", "BRANCH=main")
+        run = self.make("install-remote", "HOSTS=a", "BRANCH=main")
         self.assertEqual((run.returncode, self.installed("a")), (0, "one"), run.stderr)
-        self.assertEqual((self.make("remote", "HOSTS=a", "BRANCH=new").returncode, self.installed("a")), (0, "two"))
+        self.assertEqual((self.make("install-remote", "HOSTS=a", "BRANCH=new").returncode, self.installed("a")), (0, "two"))
         self.release("three")
-        self.assertEqual((self.make("remote", "HOSTS=a", "BRANCH=new").returncode, self.installed("a")), (0, "three"))
+        self.assertEqual((self.make("install-remote", "HOSTS=a", "BRANCH=new").returncode, self.installed("a")), (0, "three"))
 
     def test_one_bad_machine_does_not_stop_the_others(self):
-        run = self.make("remote", "HOSTS=down b", "BRANCH=new")
+        run = self.make("install-remote", "HOSTS=down b", "BRANCH=new")
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("not installed on: down", run.stderr)
         self.assertEqual(self.installed("b"), "two")
 
     def test_own_changes_of_a_machine_stay(self):
-        self.make("remote", "HOSTS=a", "BRANCH=new")
+        self.make("install-remote", "HOSTS=a", "BRANCH=new")
         (self.top / "a/w/tool/install.sh").write_text("my work\n")
         self.release("three")
-        self.assertNotEqual(self.make("remote", "HOSTS=a", "BRANCH=new").returncode, 0)
+        self.assertNotEqual(self.make("install-remote", "HOSTS=a", "BRANCH=new").returncode, 0)
         self.assertEqual((self.top / "a/w/tool/install.sh").read_text(), "my work\n")
 
     def test_machines_from_the_file(self):
-        self.assertNotEqual(self.make("remote", "BRANCH=new").returncode, 0)
+        self.assertNotEqual(self.make("install-remote", "BRANCH=new").returncode, 0)
         place = self.top / "here/.config/agent-safe"
         place.mkdir(parents=True)
         (place / "hosts").write_text("a\nb\n")
-        self.assertEqual(self.make("remote", "BRANCH=new").returncode, 0)
+        self.assertEqual(self.make("install-remote", "BRANCH=new").returncode, 0)
         self.assertEqual((self.installed("a"), self.installed("b")), ("two", "two"))
 
     def test_install_here(self):
