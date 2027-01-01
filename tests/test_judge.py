@@ -69,6 +69,10 @@ FORMS = [  # forms from the misses of the third exam: (file, text, maker)
     ("geraete.csv", "ort;raum;kennung\nBonn;1;{}\n", lambda: "tulip" + str(secrets.randbelow(9000) + 1000) + "Mango"),
 ]
 NORMAL = {
+    # a shell pattern that lists permitted characters is not a password
+    "src/login.sh": 'case "${login:-}" in *[!A-Za-z0-9@._+-]*) login="" ;; esac\n',
+    # a resource name: the name of the setting, a line, and a number
+    "src/Api.php": "'geoTargetConstants' => ['geoTargetConstants/2392'],\n",
     "docs/b.md": "Login: 1Password, `op://Team-Ops/viewer/password`.\n",
     "docs/e.md": "A **24-Stunden** format, Treasurer&#8217;s, Windows10Pro, TestRebuild404Handlers, 150163017+Aum-Patel@users.noreply.github.com, iPhone15Pro and TLS1.3+HTTP2.\n",
     "a.kt": 'mac.init(SecretKeySpec(SHARED_KEY.toByteArray(), "HmacSHA256"))\n',

@@ -114,6 +114,8 @@ class Checker:
         self.read_time = 0
         self.value_of = {}
         self.nested = []
+        self.apart = False  # True: a repository in a subfolder gets its own check, and its findings come here
+        self.children = []
         self.worktrees = {}  # linked worktrees of this repository in the project: {folder: its store in .git/worktrees}
         self.skipped = []
         self.index = None
@@ -643,7 +645,11 @@ class Checker:
         self.work.end()
         gd = self.git_dir()
         if not gd:
-            self.problems.append("Not a Git repository: no history was checked.")
+            # A bare repository has a history that no step reads. A repository in a subfolder is a finding of its own.
+            if (self.root / "HEAD").is_file() and (self.root / "objects").is_dir() and (self.root / "refs").is_dir():
+                self.problems.append("Not a Git repository: no history was checked.")
+            else:
+                self.skipped.append("no Git history: this folder is not a Git repository")
             return
         if self.git("rev-parse", "--is-shallow-repository").strip() == b"true":
             raise Incomplete("This is a shallow clone. Fetch the full history first.")
@@ -682,9 +688,41 @@ class Checker:
                          "block", "A secret file is in the Git history. Cancel its keys.",
                          dict(file=clean(token), commit=meta[0][:12], date=meta[1], author=clean(meta[2])))
 
+    # ---- repositories in subfolders ----------------------------------------------
+    @staticmethod
+    def own_repository(folder):
+        """True for a normal repository: a real .git folder that does not borrow from a different place."""
+        gd = folder / ".git"
+        return gd.is_dir() and not gd.is_symlink() and (gd / "HEAD").is_file() and not (gd / "commondir").exists()
+
+    def child(self, rel, point):
+        """Check a repository in a subfolder as its own project: files, history, settings and hooks.
+        The decisions of this project apply to its findings."""
+        inner = Checker(self.root / rel)
+        start = clean(rel)
+        inner.steps(point)
+        # Git looks in the folders above if a .git folder is broken. Then the history is of a different project.
+        if inner.git_dir() is None or inner.git_dir().resolve() != inner.root / ".git":
+            raise Incomplete(f"{start}: this Git folder is broken. Its history was not checked.")
+        inner.mark_builds()
+        for fid, item in inner.found.items():
+            for place in item["places"]:
+                self.add(fid, item["kind"], item["rule"], item["severity"], item["message"],
+                         dict(place, file=f"{rel}/{place['file']}"), item["sure"])
+            if item.get("build"):
+                self.found[fid]["build"] = item["build"]
+        self.values |= inner.values
+        self.quiet |= inner.quiet
+        self.value_of.update(inner.value_of)
+        self.labels += [dict(p, file=f"{rel}/{p['file']}") for p in inner.labels]
+        self.problems += [f"{start}: {p}" for p in inner.problems]
+        self.skipped += [f"{rel}/{d}" for d in inner.skipped]
+        self.not_text += inner.not_text
+        self.gone += inner.gone
+
     # ---- files ------------------------------------------------------------------
     def files(self):
-        self.nested, self.worktrees, self.skipped = [], {}, []
+        self.nested, self.children, self.worktrees, self.skipped = [], [], {}, []
 
         def fail(err):
             self.problems.append(f"Cannot read folder: {clean(os.path.relpath(err.filename, self.root))}")
@@ -694,6 +732,9 @@ class Checker:
                 store = None if bare else self.own_worktree(Path(folder))
                 if store:
                     self.worktrees[Path(folder)] = store
+                elif self.apart and not bare and self.own_repository(Path(folder)):
+                    # Its files are also read here: a rule such as ".claude/settings.json" needs the full path.
+                    self.children.append(os.path.relpath(folder, self.root))
                 else:
                     self.nested.append(os.path.relpath(folder, self.root))
             for d in list(dirs):
@@ -1050,6 +1091,21 @@ class Checker:
 
     # ---- result -------------------------------------------------------------------
     def run(self, point, base=None):
+        self.steps(point, base)
+        self.apart = False
+        self.work.step("judge", unit="findings")
+        try:
+            result = self.result(point)
+            self.work.tick(len(result["findings"]))
+            self.work.end()
+            return dict(result, work=self.work.summary())
+        except Exception as err:
+            self.work.end(ok=False)
+            text = str(err) if isinstance(err, Incomplete) else "The state folder cannot be used."
+            return dict(checkpoint=point, verdict="incomplete", problems=[*self.problems, text], not_read=[], labels=[], findings=[], work=self.work.summary())
+
+    def steps(self, point, base=None):
+        self.apart = point in ("join", "night", "room")
         try:
             past = ["history-shapes", "history-context", "messages", "history-files"] if self.git_dir() else []
             tree = ["files", "names"]
@@ -1075,22 +1131,14 @@ class Checker:
                 commit = self.git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
                 self.tree()
                 self.history(f"{commit}..HEAD")
+            for rel in list(self.children):
+                self.child(rel, point)
         except Incomplete as err:
             self.work.end(ok=False)
             self.problems.append(str(err))
         except Exception as err:  # each surprise is "incomplete", never a crash or "clean"
             self.work.end(ok=False)
             self.problems.append(f"The check stopped: {type(err).__name__}")
-        self.work.step("judge", unit="findings")
-        try:
-            result = self.result(point)
-            self.work.tick(len(result["findings"]))
-            self.work.end()
-            return dict(result, work=self.work.summary())
-        except Exception as err:
-            self.work.end(ok=False)
-            text = str(err) if isinstance(err, Incomplete) else "The state folder cannot be used."
-            return dict(checkpoint=point, verdict="incomplete", problems=[*self.problems, text], not_read=[], labels=[], findings=[], work=self.work.summary())
 
     def prepare_hiding(self):
         real = {v for v in self.values | self.quiet if len(v) >= 6 and (not v.isalpha() or len(v) >= 16)}

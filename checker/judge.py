@@ -315,6 +315,8 @@ def sentence(text, file):
         if not password and not key and not access:
             continue
         for w in words(part):
+            if w.startswith(("!", "^")) and re.search(r"a-z|A-Z|0-9", w):
+                continue  # a pattern of permitted characters, such as [!a-z0-9]
             if file.startswith(".git/") and re.fullmatch(r"[0-9a-f]{40}", w):
                 continue  # the ID of a commit
             if (password or access and clear(w)) and invented(w) and not (re.fullmatch(r"[0-9a-f]{7,64}", w) and NOT_A_KEY.search(about)):
@@ -521,6 +523,9 @@ def random_value(text, file):
             continue  # the name of a constant: a secret in code is in quotes
         if re.search(PUBLIC_NAME + r"[\"']?\s{0,5}(?:=>|[:=])\s{0,5}[\"']?$", before, re.I) and not KNOWN_KEY.match(value):
             continue  # an ID that is made to be public
+        resource = re.fullmatch(r"([A-Za-z_]{4,})/\d{1,20}", value)
+        if resource and resource.group(1) in before:
+            continue  # a resource name, such as 'things' => 'things/2392'
         if NOT_A_KEY.search(before) or NORMAL_BEFORE.search(before[-100:]) or NORMAL_VALUE.search(value):
             continue
         reason = REASON.search(before[-100:]) or file.endswith(".sql") and "'" in before

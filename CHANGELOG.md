@@ -2,6 +2,9 @@
 
 ## Not released
 
+- **A folder without Git is not "NOT KNOWN" for that reason now.** It has no history to read, and the report says so. A bare repository still is "NOT KNOWN".
+- **A repository in a subfolder is checked, not blocked.** The tool reads its files, history, staged files, Git settings and hooks. Its findings have the folder name in front.
+- Two false alarms are gone: a shell pattern of permitted characters, such as `[!a-z0-9]`, and a resource name, such as `'things' => ['things/2392']`.
 - **A linked worktree of the same repository does not stop the check now**, such as `.claude/worktrees/NAME` of Claude Code. The tool also reads its staged files, its private refs and its settings. A worktree or a `.git` file of a different repository still stops the check.
 
 ## 0.22.0, 2026-12-28

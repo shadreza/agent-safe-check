@@ -105,8 +105,8 @@ class Worktree(Case):
             self.blocked()
 
     def test_repository_or_bare_store_in_the_worktree(self):
-        self.git("init", "-q", str(self.tree / "sub"))
-        self.blocked()
+        self.git("init", "-q", str(self.tree / "sub"))  # a normal repository gets its own check
+        self.assertEqual(self.check("room")["verdict"], "clean")
         shutil.rmtree(self.tree / "sub")
         self.git("init", "-q", "--bare", str(self.tree / "bare"))
         self.blocked()
