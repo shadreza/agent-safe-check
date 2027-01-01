@@ -1,5 +1,9 @@
 # Changes
 
+## Not released
+
+- **The tool remembers your decisions as lessons:** `agent-safe lessons`. It counts the rule, the kind of file and the place, and shows which rule gives many false alarms. It saves no name, path or value. The lessons change no answer: each finding blocks until a person decides.
+
 ## 0.23.0, 2027-01-02
 
 - **One command installs or updates the tool on all your machines:** `make sync`. It pushes your commits first, and uses SSH. The names of the machines are in a file outside this repository.

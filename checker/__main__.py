@@ -9,8 +9,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import accept, bringback, cleancopy, doctor, fixpage, flow, integrity, live, menu, moveout, readers, report, review
-from .core import HOOK, Checker, Incomplete, clean
+from . import accept, bringback, cleancopy, doctor, fixpage, flow, integrity, learn, live, menu, moveout, readers, report, review
+from .core import HOOK, Checker, Incomplete, clean, home
 
 EXIT = {"clean": 0, "blocked": 1, "incomplete": 2}
 
@@ -434,6 +434,9 @@ def main():
     d.add_argument("--reason")
     d.add_argument("--days", type=int, default=90)
     d.add_argument("--name", help="project name in the team decision folder (AGENT_SAFE_TEAM_DIR)")
+    e = sub.add_parser("lessons", help="what your decisions say about the rules of this tool. Numbers only: no names, paths or values")
+    e.add_argument("project", nargs="?", help="with --json: also what you said before about the same forms in this project")
+    e.add_argument("--json", action="store_true", help="print the lessons as data")
     h = sub.add_parser("install-hook", help="add the commit check to a project")
     h.add_argument("project")
     sub.add_parser("doctor", help="examine the setup")
@@ -469,6 +472,14 @@ def main():
             return look(a)
         if a.cmd == "note":
             flow.note(Checker(a.project), a.what)
+            return 0
+        if a.cmd == "lessons":
+            integrity.lock_network()
+            if a.json:
+                shapes = Checker(a.project)._json(learn.SHAPES) if a.project else {}
+                print(json.dumps(dict(rules=learn.rows(home()), hints=learn.hints(home(), shapes)), indent=2))
+            else:
+                print(learn.show(home()))
             return 0
         if a.cmd == "times":
             print("\n".join(flow.show_times(Checker(a.project))))

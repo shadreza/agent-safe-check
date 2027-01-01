@@ -257,6 +257,7 @@ Now Git checks the staged files before each commit. A person can skip this check
 | `agent-safe check PROJECT --at pr --base origin/main` | The files, and the new commits |
 | `agent-safe snapshot PROJECT`, then `check --at agent` | Before and after an agent works: which files that can start a program did it change? |
 | `agent-safe decide PROJECT` | Look at each open finding, and decide |
+| `agent-safe lessons` | What your decisions say about the rules of the tool. Numbers only |
 | `agent-safe decide PROJECT ID ...` | Record a decision without questions |
 | `agent-safe install-hook PROJECT` | Check each commit |
 | `agent-safe doctor` | Examine the setup |
