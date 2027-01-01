@@ -111,6 +111,20 @@ class Case(unittest.TestCase):
         self.repo = bare
         self.assertEqual(self.check("join")["verdict"], "incomplete")
 
+    # -- translation files --
+    def test_translation_file_named_i18n(self):
+        self.write("src/i18n.js", "const t = {\n  FORGOT_PASSWORD: 'Forgot Password?',\n  PLEASE_ENTER_PASSWORD: 'Please enter password',\n"
+                   "  CONFIRM_PASSWORD: 'Confirm Password',\n  SECONDARY_PASSWORD: '\u7b2c2\u30d1\u30b9\u30ef\u30fc\u30c9',\n};\n")
+        self.assertEqual(self.check("room")["verdict"], "clean")
+        self.secret("src/i18n.js", "const t = {{\n  DB_PASSWORD: '{}',\n}};\n")
+        self.assertEqual(self.check("room")["verdict"], "blocked")
+
+    def test_fetch_list_still_shows_a_password_in_an_address(self):
+        value = self.secret("x")
+        (self.repo / "x").unlink()
+        (self.repo / ".git/FETCH_HEAD").write_text("a" * 40 + f"\tnot-for-merge\tbranch 'main' of https://bot:{value}@example.org/a\n")
+        self.assertEqual(self.check("join")["verdict"], "blocked")
+
     # -- secrets --
     def test_clean_project(self):
         for at in ("join", "room", "commit", "night"):

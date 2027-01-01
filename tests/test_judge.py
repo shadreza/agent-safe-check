@@ -69,6 +69,8 @@ FORMS = [  # forms from the misses of the third exam: (file, text, maker)
     ("geraete.csv", "ort;raum;kennung\nBonn;1;{}\n", lambda: "tulip" + str(secrets.randbelow(9000) + 1000) + "Mango"),
 ]
 NORMAL = {
+    # a branch name in the list that "git fetch" writes
+    ".git/FETCH_HEAD": "a5d5a0b6f2d318fb89635445e863a6fe6025c6da\tnot-for-merge\tbranch 'bugfix/user_pass_fix_123' of ssh.bitbucket.org:acme/app\n",
     # a shell pattern that lists permitted characters is not a password
     "src/login.sh": 'case "${login:-}" in *[!A-Za-z0-9@._+-]*) login="" ;; esac\n',
     # a resource name: the name of the setting, a line, and a number
