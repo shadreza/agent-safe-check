@@ -62,6 +62,8 @@ Run the tests yourself: `python3 tools/practice-project.py exam tools/exam_logis
 31. If a linked worktree of the project is outside the project folder, its files, its staged files, its private refs and its own settings (`config.worktree`) are not read.
 32. A folder without Git has no history to read. The report says so. A repository in a subfolder is checked with `check` and `report` as a project of its own, and the decisions of the top project apply. A submodule, a bare repository and a broken Git folder still block.
 33. The text of a form, such as `Please enter password` or `Confirm Password`, is a label in each file. If a real password is such a text, it is not found.
+34. `agent-safe run` and `agent-safe vault PROJECT NAME` stop inside Claude Code only. A different agent, or a program that removes the mark of Claude Code, can start them and read each value. Give the vault to a different user, or forbid these commands.
+35. `agent-safe.names` has the names that `move-out` moved from the code. It does not have the names of a Docker Compose settings file, or names that a person added to the code.
 
 ## What it does not do
 

@@ -1,5 +1,6 @@
 """Can an AI agent use this project? Start with: agent-safe report PROJECT"""
 import argparse
+import getpass
 import json
 import os
 import re
@@ -25,6 +26,7 @@ HELP = """which command do I need?
   An agent worked in a clean copy              agent-safe bring-back PROJECT
   The secrets must leave the code              agent-safe move-out PROJECT
   Start a program with the moved secrets       agent-safe run PROJECT -- COMMAND
+  See which values are set, or set one         agent-safe vault PROJECT [NAME]
   Stop new secrets before each commit          agent-safe install-hook PROJECT
   Something does not work                      agent-safe doctor
 
@@ -303,6 +305,7 @@ Go back:                       agent-safe move-out PROJECT --undo
 - Test the program now. Then look at the changes, and commit them.""" + ("""
 - Start docker compose with "agent-safe run" too. A server, or a person of your team, needs an own folder with these files, and SECRETS_DIR must have its path.""" if envs else "") + """
 - THE OLD SECRETS STILL WORK, and they can be in the Git history. Make new ones at the provider, and put them in the vault.
+- The names that the program needs are in agent-safe.names. Commit this file. On a second computer: agent-safe vault PROJECT NAME
 - An agent that runs as your user can read the vault. Use a sandbox, or give the vault to a different user: sudo tools/lock-vault.sh""")
     elif items:
         print(("\nThe project or the plan changed after the last list, so nothing was written. " if late else "\nNothing was written. ") + "Read the list. Then: agent-safe move-out PROJECT --apply" + (" --possible" if a.possible else ""))
@@ -365,6 +368,25 @@ def back(a, work):
     return 1 if late or bad or (rest and not (a.all and a.apply)) or any(i["lines"] for i in chosen if a.apply) else 0
 
 
+def vault(a):
+    """List the names, or set one value. It never shows a value."""
+    checker = Checker(a.project)
+    if not a.name:
+        have = moveout.values(moveout.folder(checker))
+        names = list(dict.fromkeys([*moveout.listed_names(checker.root), *have]))
+        for name in names:
+            print(f"  {'set    ' if name in have else 'MISSING'}  {name}")
+        if not names:
+            print("  This project needs no value yet. To move its secrets out: agent-safe move-out PROJECT")
+        return 0 if all(n in have for n in names) else 1
+    moveout.person_only()
+    if not all(map(live.is_terminal, (sys.stdin, sys.stdout, sys.stderr))):
+        raise Incomplete("Only a person can set a value, and this needs a terminal.")
+    moveout.set_value(checker, a.name, getpass.getpass(f"  Value of {clean(a.name)} (you do not see it): "))
+    print("  Saved in the vault.")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(prog="agent-safe", description=__doc__, epilog=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", metavar="COMMAND")
@@ -422,6 +444,9 @@ def main():
     u = sub.add_parser("run", help="start a program with the values of the vault: agent-safe run PROJECT -- COMMAND")
     u.add_argument("project")
     u.add_argument("command", nargs=argparse.REMAINDER)
+    k = sub.add_parser("vault", help="which values does this project need, and which are set here? With a NAME: set one value, with hidden typing")
+    k.add_argument("project")
+    k.add_argument("name", nargs="?")
     m = sub.add_parser("times", help="how long did each part of the last check and copy take? Numbers only, no names")
     m.add_argument("project")
     s = sub.add_parser("snapshot", help="record the run-later files before an agent starts")
@@ -484,6 +509,9 @@ def main():
         if a.cmd == "times":
             print("\n".join(flow.show_times(Checker(a.project))))
             return 0
+        if a.cmd == "vault":
+            integrity.lock_network()
+            return vault(a)
         if a.cmd == "run":
             command = a.command[1:] if a.command[:1] == ["--"] else a.command
             if not command:
