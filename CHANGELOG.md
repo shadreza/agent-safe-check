@@ -2,6 +2,7 @@
 
 ## Not released
 
+- **A work copy of a repository in a subfolder is known:** an AI that works on a project with several repositories uses `git worktree`. Such a copy gave the finding `nested-repository` and stopped the work. Now the check of its repository reads it, also its staged files. The links must agree in both directions. If not, the finding stays.
 - **The tool remembers your decisions as lessons:** `agent-safe lessons`. It counts the rule, the kind of file and the place, and shows which rule gives many false alarms. It saves no name, path or value. The lessons change no answer: each finding blocks until a person decides.
 
 ## Not released
