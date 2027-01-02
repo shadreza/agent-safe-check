@@ -48,7 +48,7 @@ class Case(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name) / "repo"
         self.repo.mkdir()
-        self.env = {**os.environ, "AGENT_SAFE_HOME": str(Path(self.tmp.name) / "home"),
+        self.env = {**{k: v for k, v in os.environ.items() if k != "CLAUDECODE"}, "AGENT_SAFE_HOME": str(Path(self.tmp.name) / "home"),
                     "AGENT_SAFE_SCANNER": str(SCANNER), "GIT_CONFIG_GLOBAL": "/dev/null",
                     "PATH": f"{ROOT}:{os.environ['PATH']}"}
         self.values = []

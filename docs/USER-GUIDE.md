@@ -75,14 +75,22 @@ This repairs the project itself. A clean copy is for today. This is for always.
 agent-safe move-out PROJECT              # the plan. Nothing is written
 agent-safe move-out PROJECT --apply      # change the files, and put the values in the vault
 agent-safe run PROJECT -- COMMAND        # start the program with the values, for example: -- docker compose up
+agent-safe vault PROJECT                 # which values does the program need, and which are set here?
+agent-safe vault PROJECT NAME            # set one value. You do not see what you type
 agent-safe move-out PROJECT --undo       # put the files back
 ```
 
 1. Commit your work first, so that you can see each change with `git diff`.
 2. Look at the plan. Then use `--apply`, and test the program with `agent-safe run`.
 3. Change the places on the list for a person. The list gives the reason for each one.
-4. **Make new keys at the provider.** The old ones still work, and they are in the Git history. Put the new ones in `values.json` in the vault.
+4. **Make new keys at the provider.** The old ones still work, and they are in the Git history. Put the new ones in the vault: `agent-safe vault PROJECT NAME`.
 5. On a server, give the program the same variables in the normal way of the server. For PHP-FPM, that is `env[NAME]` in the pool, because PHP-FPM deletes the variables by default.
+
+**The project holds the names only.** `move-out --apply` writes the file `agent-safe.names`. Commit it. It has no value.
+On a second computer, `agent-safe vault PROJECT` shows what is missing. `agent-safe run` stops and names each missing value. A value that the environment already has counts, so a server needs no vault.
+Docker Compose settings files are not in `agent-safe.names`.
+
+**Only a person:** `run`, and `vault` with a name, stop inside Claude Code. This is a stop sign, not a lock. Also forbid them in the settings of your agent, and forbid it to read `~/.local/share/agent-safe/vault`.
 
 **Docker Compose with `env_file`:** the secret lines of the settings file go to a second file in the folder `env` of the vault, and the compose file reads both files. Start it with `agent-safe run PROJECT -- docker compose up`.
 Each person of the team, and each server, needs an own folder with these files, and the variable `SECRETS_DIR` with its path. Give the files to them in a secure way, not in Git and not in a chat.

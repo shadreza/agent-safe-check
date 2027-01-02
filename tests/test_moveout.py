@@ -1,10 +1,12 @@
 """Tests for moving secrets out of a project. Every value is fake. The languages run only if they are on this computer."""
 import json
 import os
+import pty
 import secrets
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -98,6 +100,53 @@ class Move(test_checker.Case):
 
     def vault(self):
         return next((Path(self.env["AGENT_SAFE_HOME"]) / "vault").iterdir())
+
+    def test_names_file_and_a_second_computer(self):
+        self.tool("move-out", str(self.repo))
+        self.tool("move-out", str(self.repo), "--apply")
+        text = (self.repo / "agent-safe.names").read_text()
+        self.assertEqual([r for r in text.split("\n") if r and r[0] != "#"], ["DB_PASSWORD", "SLACK_TOKEN"])
+        self.assertNotIn(self.pw, text)
+        found = {p["file"] for i in self.check("room")["findings"] for p in i["places"]}
+        self.assertNotIn("agent-safe.names", found)
+        self.env["AGENT_SAFE_HOME"] = str(Path(self.tmp.name) / "second")  # no vault here
+        run = self.tool("vault", str(self.repo))
+        self.assertEqual((run.returncode, run.stdout.split()), (1, ["MISSING", "DB_PASSWORD", "MISSING", "SLACK_TOKEN"]))
+        run = self.tool("run", str(self.repo), "--", "true")
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("DB_PASSWORD, SLACK_TOKEN", run.stderr)
+        self.env.update(DB_PASSWORD="from-the-server", SLACK_TOKEN="from-the-server")  # a server gives the values itself
+        self.assertNotIn("no value for", self.tool("run", str(self.repo), "--", "true").stderr)
+
+    def test_a_person_sets_one_value(self):
+        main, part = pty.openpty()
+        run = subprocess.Popen([str(test_checker.ROOT / "agent-safe"), "vault", str(self.repo), "DB_PASSWORD"], env={**self.env, "TERM": "xterm"},
+                               stdin=part, stdout=part, stderr=part, start_new_session=True)
+        os.close(part)
+        out = b""
+        while b"do not see it" not in out:
+            out += os.read(main, 4096)
+        time.sleep(0.5)  # the terminal does not echo now
+        os.write(main, (self.pw + "\n").encode())
+        while b"Saved" not in out:
+            out += os.read(main, 4096)
+        self.assertEqual(run.wait(30), 0)
+        os.close(main)
+        self.assertNotIn(self.pw.encode(), out)
+        self.assertEqual(moveout.values(self.vault() ), {"DB_PASSWORD": self.pw})
+        self.assertIn("set      DB_PASSWORD", self.tool("vault", str(self.repo)).stdout)
+
+    def test_only_a_person_and_only_usable_names(self):
+        for words, said in ((("run", str(self.repo), "--", "env"), "Claude Code"), (("vault", str(self.repo), "DB_PASSWORD"), "Claude Code")):
+            self.env["CLAUDECODE"] = "1"
+            run = self.tool(*words)
+            self.assertEqual(run.returncode, 2)
+            self.assertIn(said, run.stderr)
+        del self.env["CLAUDECODE"]
+        self.assertIn("terminal", self.tool("vault", str(self.repo), "DB_PASSWORD").stderr)
+        self.write("agent-safe.names", "PATH\nLD_PRELOAD\n\x1b]0;x\nOK_NAME\n")
+        run = self.tool("vault", str(self.repo))
+        self.assertEqual(run.stdout.split(), ["MISSING", "OK_NAME"])
 
     def test_whole_way(self):
         run = self.tool("move-out", str(self.repo), "--apply")

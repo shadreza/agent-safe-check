@@ -2,10 +2,9 @@
 
 ## Not released
 
+- **The project holds the names of its values:** `move-out` writes `agent-safe.names`. `agent-safe vault PROJECT` shows what is set and what is missing, and sets one value with hidden typing. `agent-safe run` names each missing value.
+- `agent-safe run` and `vault` with a name stop inside Claude Code.
 - **The tool remembers your decisions as lessons:** `agent-safe lessons`. It counts the rule, the kind of file and the place, and shows which rule gives many false alarms. It saves no name, path or value. The lessons change no answer: each finding blocks until a person decides.
-
-## Not released
-
 - `agent-safe-sync` asks for each password at the start, then works alone. It runs only for a person at a terminal, and stops inside Claude Code.
 
 ## 0.23.0, 2027-01-02

@@ -384,6 +384,7 @@ def change_settings(data, names, blocked, to_file=False):
     return "\n".join(rows).encode("utf-8"), done, not_done, moved
 
 
+NAMES_FILE = "agent-safe.names"  # in the project: which values a program needs. Names only
 FOLDER = "SECRETS_DIR"  # docker compose finds the files of the vault with this variable
 UNCLEAR = re.compile(r"[\[\]{}*&$|>]")
 
@@ -597,6 +598,64 @@ def save(place, name, data):
         raise
 
 
+def usable(name):
+    return bool(re.fullmatch(r"[A-Za-z_]\w*", name, re.A)) and not DANGEROUS.match(name)
+
+
+def listed_names(root):
+    """The names that the project says it needs. The project is not trusted: a line that is not a usable name is left out."""
+    found = bringback.read(root, NAMES_FILE)
+    rows = found[0].decode("utf-8", "ignore").split("\n") if found else []
+    return list(dict.fromkeys(name for name in (row.strip() for row in rows) if usable(name)))
+
+
+def write_names(root, names):
+    """Add the names to the file of the project. The names that are there already stay. Returns what undo needs, or None."""
+    found = bringback.read(root, NAMES_FILE)
+    have = listed_names(root)
+    new = [n for n in sorted(names) if n not in have]
+    if not new:
+        return None
+    head = found[0] if found else b"# The values that this project needs. Names only: never write a value here.\n# To see what is set on this computer: agent-safe vault PROJECT\n"
+    data = head + (b"" if head.endswith(b"\n") else b"\n") + "".join(f"{n}\n" for n in new).encode()
+    keep = bringback.apply(root, [dict(name=NAMES_FILE, what="changed" if found else "added", before=found[0] if found else None, data=data)])
+    if keep:
+        shutil.rmtree(keep)
+    return [hashlib.sha256(data).hexdigest(), found[0].decode("utf-8", "surrogateescape") if found else None]
+
+
+def undo_names(root, written, before):
+    """Take back the names that the move added. A file that changed after the move stays."""
+    found = bringback.read(root, NAMES_FILE)
+    if not found or hashlib.sha256(found[0]).hexdigest() != written:
+        return
+    if before is None:
+        (root / NAMES_FILE).unlink()
+        return
+    keep = bringback.apply(root, [dict(name=NAMES_FILE, what="changed", before=found[0], data=before.encode("utf-8", "surrogateescape"))])
+    if keep:
+        shutil.rmtree(keep)
+
+
+def set_value(checker, name, value):
+    """Put one value in the vault, for example on a second computer."""
+    place = folder(checker)
+    if place.resolve().is_relative_to(checker.root):
+        raise Incomplete("The vault must be outside the project.")
+    if (place / "locked").exists():
+        raise Incomplete("The vault of this project is locked. A person must open it first.")
+    if not usable(name):
+        raise Incomplete("This name cannot be used. Use letters, numbers and lines, such as DB_PASSWORD. A name such as PATH is not permitted.")
+    if not value or "\0" in value:
+        raise Incomplete("There is no value. Nothing was saved.")
+    save(place, "values.json", {**values(place), name: value})
+
+
+def person_only():
+    if os.environ.get("CLAUDECODE"):
+        raise Incomplete("This gives or takes real values, so only a person can start it. This is a terminal of Claude Code. Open your own terminal.")
+
+
 def apply(checker, items, wanted, envs=None):
     """First the vault, then the project. The old files go into the vault."""
     place = folder(checker)
@@ -609,9 +668,10 @@ def apply(checker, items, wanted, envs=None):
         old = (place / "env" / name).read_text("utf-8") if (place / "env" / name).is_file() else ""
         save(place / "env", name, old + lines)
     keep = bringback.apply(checker.root, items)
+    names = write_names(checker.root, wanted)
     old = place / f"before-{secrets.token_hex(4)}"
     shutil.move(str(keep), old)
-    save(place, "last.json", dict(folder=old.name, files={i["name"]: hashlib.sha256(i["data"]).hexdigest() for i in items}))
+    save(place, "last.json", dict(folder=old.name, files={i["name"]: hashlib.sha256(i["data"]).hexdigest() for i in items}, names=names))
     return place
 
 
@@ -620,7 +680,7 @@ def undo(checker):
     place = folder(checker)
     try:
         last = json.loads((place / "last.json").read_text("utf-8"))
-        old, files = place / Path(last["folder"]).name, dict(last["files"])
+        old, files, names = place / Path(last["folder"]).name, dict(last["files"]), last.get("names")
     except (OSError, ValueError, KeyError, TypeError):
         raise Incomplete("There is no move that can be undone.") from None
     items, stay = [], []
@@ -632,6 +692,8 @@ def undo(checker):
             stay.append(name)
     if items:
         shutil.rmtree(bringback.apply(checker.root, items))
+    if names:
+        undo_names(checker.root, *names)
     if not stay:
         (place / "last.json").unlink()
     return [i["name"] for i in items], stay
@@ -639,10 +701,14 @@ def undo(checker):
 
 def run(checker, command):
     """Start a program with the values. It replaces this program, so signals and the exit status are the ones of the program."""
+    person_only()
     place = folder(checker)
     if (place / "locked").exists():
         raise Incomplete("The vault is locked. Start the program with the command that the lock showed.")
     known = values(place)
+    missing = [n for n in listed_names(checker.root) if n not in known and n not in os.environ]
+    if missing:
+        raise Incomplete(f"There is no value for: {', '.join(missing)}. Set each one: agent-safe vault PROJECT NAME")
     if not known and not (place / "env").is_dir():
         raise Incomplete("The vault has no values for this project. Run agent-safe move-out first.")
     env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_SAFE_")}
