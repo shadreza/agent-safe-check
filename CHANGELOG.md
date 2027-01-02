@@ -4,6 +4,7 @@
 
 - **The project holds the names of its values:** `move-out` writes `agent-safe.names`. `agent-safe vault PROJECT` shows what is set and what is missing, and sets one value with hidden typing. `agent-safe run` names each missing value.
 - `agent-safe run` and `vault` with a name stop inside Claude Code.
+- **A work copy of a repository in a subfolder is known:** an AI that works on a project with several repositories uses `git worktree`. Such a copy gave the finding `nested-repository` and stopped the work. Now the check of its repository reads it, also its staged files. The links must agree in both directions. If not, the finding stays.
 - **The tool remembers your decisions as lessons:** `agent-safe lessons`. It counts the rule, the kind of file and the place, and shows which rule gives many false alarms. It saves no name, path or value. The lessons change no answer: each finding blocks until a person decides.
 - `agent-safe-sync` asks for each password at the start, then works alone. It runs only for a person at a terminal, and stops inside Claude Code.
 

@@ -477,6 +477,56 @@ class Case(unittest.TestCase):
         self.assertEqual(self.places(self.check("join")), {"sub/old.py", "sub/deeper/old.py"})
         self.assertEqual(self.check("room")["verdict"], "clean")
 
+    def copy_of_child(self, name="sub", at=".claude/worktrees/run-1/sub"):
+        """A work copy of a repository in a subfolder, as an AI uses it."""
+        self.child(name)
+        self.write(f"{name}/a.txt", "x\n")
+        self.child_commit(name)
+        self.git("-C", name, "worktree", "add", "-q", "-b", "work", str(self.repo / at))
+        return self.repo / at
+
+    def test_a_work_copy_of_a_child_is_no_unknown_repository(self):
+        self.copy_of_child()
+        for at in ("join", "room", "night"):
+            self.assertEqual(self.check(at)["verdict"], "clean", at)
+
+    def test_all_of_a_work_copy_of_a_child_is_read(self):
+        copy = self.copy_of_child()
+        rel = ".claude/worktrees/run-1/sub"
+        self.secret(f"{rel}/now.py")
+        self.assertIn(f"{rel}/now.py", self.places(self.check("join")))
+        (copy / "now.py").unlink()
+        self.assertEqual(self.check("join")["verdict"], "clean")
+        # committed on its branch, then deleted: the history of the repository has it
+        self.secret(f"{rel}/old.py")
+        for step in (["add", "old.py"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], ["rm", "-q", "old.py"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "y"]):
+            self.git("-C", rel, *step)
+        self.assertIn("sub/old.py", self.places(self.check("join")))
+
+    def test_a_staged_secret_in_a_work_copy_is_found(self):
+        copy = self.copy_of_child()
+        self.secret(".claude/worktrees/run-1/sub/staged.py")
+        self.git("-C", str(copy), "add", "staged.py")
+        (copy / "staged.py").unlink()
+        self.assertEqual(self.check("join")["verdict"], "blocked")
+
+    def test_a_false_work_copy_stays_blocked(self):
+        copy = self.copy_of_child()
+        link, store = copy / ".git", self.repo / "sub/.git/worktrees/sub"
+        good, back = link.read_text(), (store / "gitdir").read_text()
+        other = self.repo.parent / "elsewhere"
+        self.git("init", "-q", str(other))
+        for name, do in (("the store names another folder", lambda: (store / "gitdir").write_text("/x/.git\n")), ("a repository outside", lambda: link.write_text(f"gitdir: {other}/.git/worktrees/x\n")),
+                         ("another commondir", lambda: (store / "commondir").write_text(f"{other}/.git\n")), ("its own .git folder", lambda: (link.unlink(), self.git("init", "-q", str(copy))))):
+            link.write_text(good) if not link.is_dir() else None
+            (store / "gitdir").write_text(back)
+            (store / "commondir").write_text("../..\n")
+            do()
+            got = self.check("join")
+            if name == "its own .git folder":  # a normal repository: it gets its own check, as before
+                continue
+            self.assertEqual(got["verdict"] in ("blocked", "incomplete"), True, name)
+
     def test_nested_repository_settings_and_hooks_are_checked(self):
         gd = self.child() / ".git"
         (gd / "config").write_text((gd / "config").read_text() + "[core]\nfsmonitor=/x\n")

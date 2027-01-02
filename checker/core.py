@@ -116,6 +116,8 @@ class Checker:
         self.nested = []
         self.apart = False  # True: a repository in a subfolder gets its own check, and its findings come here
         self.children = []
+        self.copies = {}  # linked worktrees of repositories in subfolders: {folder: (the repository, its store)}
+        self.also = {}  # linked worktrees of this repository that are outside its folder, found by the check of the project around it
         self.worktrees = {}  # linked worktrees of this repository in the project: {folder: its store in .git/worktrees}
         self.skipped = []
         self.index = None
@@ -301,6 +303,21 @@ class Checker:
         if self.git_link(store / "commondir") != gd or back != link or self.git_dir().resolve() != gd:
             return None
         return store
+
+    def child_worktree(self, folder):
+        """(the repository, the store) of a linked worktree of a repository in a subfolder of this project, or None. An AI works in such a copy.
+        It has no history of its own: the check of that repository reads all of it. The same three links must agree as in own_worktree."""
+        link = folder / ".git"
+        store = self.git_link(link, "gitdir: ")
+        if not store or store.parent.name != "worktrees" or store.parent.parent.name != ".git":
+            return None
+        gd = store.parent.parent
+        home, root = gd.parent, self.root.resolve()
+        if home == root or not home.is_relative_to(root) or not self.own_repository(home) or store.is_symlink() or store.parent.is_symlink():
+            return None
+        if self.git_link(store / "commondir") != gd or self.git_link(store / "gitdir") != link.resolve():
+            return None
+        return home, store
 
     def worktree_refs(self):
         """[type, ID, name] of the refs that only a worktree has. "git log --all" in the project does not read them."""
@@ -701,10 +718,16 @@ class Checker:
         gd = folder / ".git"
         return gd.is_dir() and not gd.is_symlink() and (gd / "HEAD").is_file() and not (gd / "commondir").exists()
 
+    @staticmethod
+    def joined(rel, name):
+        """The name of a file of a child, from this project. A work copy of the child is beside it: "sub/../copy/a" is "copy/a"."""
+        return os.path.normpath(f"{rel}/{name}") if "../" in name else f"{rel}/{name}"
+
     def child(self, rel, point):
         """Check a repository in a subfolder as its own project: files, history, settings and hooks.
         The decisions of this project apply to its findings."""
         inner = Checker(self.root / rel)
+        inner.also = {folder: store for folder, (home, store) in self.copies.items() if home == inner.root.resolve()}
         start = clean(rel)
         inner.steps(point)
         # Git looks in the folders above if a .git folder is broken. Then the history is of a different project.
@@ -716,10 +739,10 @@ class Checker:
                 for p in i["places"] if not p.get("commit")}
         for fid, item in inner.found.items():
             for place in item["places"]:
-                if item["kind"] != "secret" and not place.get("commit") and (item["rule"], f"{rel}/{place['file']}", place.get("line")) in here:
+                if item["kind"] != "secret" and not place.get("commit") and (item["rule"], self.joined(rel, place["file"]), place.get("line")) in here:
                     continue
                 self.add(fid, item["kind"], item["rule"], item["severity"], item["message"],
-                         dict(place, file=f"{rel}/{place['file']}"), item["sure"])
+                         dict(place, file=self.joined(rel, place["file"])), item["sure"])
             if item.get("build") and fid in self.found:
                 self.found[fid]["build"] = item["build"]
         self.values |= inner.values
@@ -733,7 +756,7 @@ class Checker:
 
     # ---- files ------------------------------------------------------------------
     def files(self):
-        self.nested, self.children, self.worktrees, self.skipped = [], [], {}, []
+        self.nested, self.children, self.worktrees, self.skipped, self.copies = [], [], dict(self.also), [], {}
 
         def fail(err):
             self.problems.append(f"Cannot read folder: {clean(os.path.relpath(err.filename, self.root))}")
@@ -746,6 +769,8 @@ class Checker:
                 elif self.apart and not bare and self.own_repository(Path(folder)):
                     # Its files are also read here: a rule such as ".claude/settings.json" needs the full path.
                     self.children.append(os.path.relpath(folder, self.root))
+                elif self.apart and not bare and (copy := self.child_worktree(Path(folder))):
+                    self.copies[Path(folder)] = copy
                 else:
                     self.nested.append(os.path.relpath(folder, self.root))
             for d in list(dirs):
@@ -890,6 +915,8 @@ class Checker:
         self.work.tick(len(names))
         self.work.note("Read the names and the Git settings")
         self.scan_names(names)
+        homes = {(self.root / rel).resolve() for rel in self.children}
+        self.nested += [os.path.relpath(folder, self.root) for folder, (home, _store) in self.copies.items() if home not in homes]  # its repository gets no check here
         for rel in self.nested:
             self.add(self.ident("nested", rel), "risk", "nested-repository", "block",
                      "This folder has its own Git history. Check it as a separate project.", dict(file=clean(rel)))
@@ -1068,7 +1095,7 @@ class Checker:
             self.staged_in(folder, store)
 
     def staged_in(self, folder, store):
-        start = "" if folder == self.root else folder.relative_to(self.root).as_posix() + "/"
+        start = "" if folder == self.root else Path(os.path.relpath(folder, self.root)).as_posix() + "/"
         names = [n for n in self.git_in(store, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT",
                                      "--no-ext-diff", "--no-textconv").split(b"\0") if n]
         # In a merge conflict, Git keeps two or three versions of a file.
